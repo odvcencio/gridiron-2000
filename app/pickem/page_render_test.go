@@ -180,8 +180,8 @@ func TestPickemPageRendersGameRowsWithRealSchedule(t *testing.T) {
 	if pickedButtonStart < 0 || yourPickStart < 0 || pickedButtonEnd < 0 || yourPickStart > pickedButtonStart+pickedButtonEnd {
 		t.Fatalf("YOUR PICK glyph must render inside the picked (aria-pressed=true) button: %s", finalRow)
 	}
-	if !strings.Contains(body, "rank-row") {
-		t.Fatalf("expected the graded pick to reach the season leaderboard as a real rank-row, got: %s", body)
+	if !strings.Contains(body, `class="pickem-standings__row"`) {
+		t.Fatalf("expected the graded pick in the standings table: %s", body)
 	}
 	// Week 2 still holds open games, so the season highlights render as
 	// placeholders (no layout shift when a week settles), each with its tie
@@ -203,7 +203,7 @@ func TestPickemPageRendersGameRowsWithRealSchedule(t *testing.T) {
 	if !strings.Contains(body, "name=\"week\" value=\"2\"") {
 		t.Fatalf("pick forms must carry the selected week as a hidden field, got: %s", body)
 	}
-	for _, want := range []string{"FROZEN LINE", "BUF +3.5", "MIA -3.5", "WIN · BUF COVERED", "1 - 0", "LINE FREEZES THURSDAY"} {
+	for _, want := range []string{"FROZEN LINE", "BUF +3.5", "MIA -3.5", "WIN · BUF COVERED", "<b>1-0</b>", "Weeks won", "Picks lock at kickoff"} {
 		if !strings.Contains(compactBody, want) {
 			t.Fatalf("expected ATS Pick'em contract %q in rendered page, got: %s", want, body)
 		}

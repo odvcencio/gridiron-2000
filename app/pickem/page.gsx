@@ -346,32 +346,32 @@ func PickemRow(props PickemRowProps) Node {
 // regardless of its declared type's name, so data.leaderboard's entries
 // need only share this shape.
 type PickemLeaderboardEntry struct {
-	Rank    string
-	Name    string
-	Team    string
-	Correct int
-	Total   int
-	Wins    int
-	Losses  int
+	Rank         string
+	Name         string
+	Team         string
+	Correct      int
+	Total        int
+	Wins         int
+	Losses       int
+	Record       string
+	WeeksWon     int
+	ShowWeeksWon bool
 	// TrophyHref deep-links the name to that manager's trophy case.
 	TrophyHref string
 }
 
 component LeaderboardRow(props: PickemLeaderboardEntry) {
-	return <div class="rank-row">
-		<span class="pool-rank mono">{props.Rank}</span>
-		<div class="pool-player">
-			<a class="pickem-manager-link" href={props.TrophyHref} data-gosx-link>
-				<strong>{props.Name}</strong>
-			</a>
-			<span class="position-chip">{props.Team}</span>
-		</div>
-		<b class="mono">
-			{props.Wins}
-			-
-			{props.Losses}
-		</b>
-	</div>
+	return <tr class="pickem-standings__row">
+		<td class="pool-rank mono">{props.Rank}</td>
+		<th scope="row">
+			<div class="pickem-standings__manager">
+				<a class="pickem-manager-link" href={props.TrophyHref} data-gosx-link>{props.Name}</a>
+				<span class="position-chip">{props.Team}</span>
+			</div>
+		</th>
+		<td class="pickem-standings__record mono"><b>{props.Record}</b></td>
+		<If cond={props.ShowWeeksWon}><td class="pickem-standings__weeks mono"><b>{props.WeeksWon}</b></td></If>
+	</tr>
 }
 
 // PickemTrophy structurally mirrors internal/league's PickemTrophy and is
@@ -658,9 +658,35 @@ func PickemLiveRegion() Node {
 				<div class="pool-toolbar">
 					<div>
 						<span class="section-index">SEASON LEADERBOARD</span>
-						<h2>Season standings</h2>
+						<h2 id="pickem-season-standings">Season standings</h2>
 					</div>
 				</div>
+				<If cond={data.leaderboard_empty}>
+					<div class="empty-tape">
+						<strong>NO RESULTS YET</strong>
+						<p>
+							Standings appear once picked games go final.
+						</p>
+					</div>
+				</If>
+				<If cond={data.leaderboard_empty == false}>
+					<table class="pickem-standings" aria-labelledby="pickem-season-standings">
+						<thead>
+							<tr>
+								<th class="pickem-standings__rank" scope="col" aria-label="Rank">#</th>
+								<th scope="col">Manager</th>
+								<th class="pickem-standings__record" scope="col">Record</th>
+								<th class="pickem-standings__weeks" scope="col">Weeks won</th>
+							</tr>
+						</thead>
+						<tbody>
+							<Each of={data.leaderboard} as="entry">
+								<LeaderboardRow {...entry}></LeaderboardRow>
+							</Each>
+						</tbody>
+					</table>
+					<p class="scoring-note pickem-standing-order">Ranked by weeks won, total wins, then best weekly record.</p>
+				</If>
 				<ul class="pickem-trophies" aria-label="Season highlights, settled weeks only">
 					<Each of={data.season_highlights} as="trophy">
 						<TrophyRow {...trophy}></TrophyRow>
@@ -671,19 +697,6 @@ func PickemLiveRegion() Node {
 						See every trophy, by week or by manager →
 					</a>
 				</p>
-				<If cond={data.leaderboard_empty}>
-					<div class="empty-tape">
-						<strong>NO RESULTS YET</strong>
-						<p>
-							Standings appear once picked games go final.
-						</p>
-					</div>
-				</If>
-				<div class="pool-list">
-					<Each of={data.leaderboard} as="entry">
-						<LeaderboardRow {...entry}></LeaderboardRow>
-					</Each>
-				</div>
 				<If cond={data.has_not_entered}>
 					<p class="scoring-note pickem-not-entered">
 						<strong>Not yet entered:</strong>
@@ -699,7 +712,7 @@ func PickemLiveRegion() Node {
 							{data.week}
 							LEADERBOARD
 						</span>
-						<h2>This week's leaderboard</h2>
+						<h2 id="pickem-week-standings">This week's leaderboard</h2>
 					</div>
 				</div>
 				<If cond={data.week_leaderboard_empty}>
@@ -710,11 +723,22 @@ func PickemLiveRegion() Node {
 						</p>
 					</div>
 				</If>
-				<div class="pool-list">
-					<Each of={data.week_leaderboard} as="entry">
-						<LeaderboardRow {...entry}></LeaderboardRow>
-					</Each>
-				</div>
+				<If cond={data.week_leaderboard_empty == false}>
+					<table class="pickem-standings" aria-labelledby="pickem-week-standings">
+						<thead>
+							<tr>
+								<th class="pickem-standings__rank" scope="col" aria-label="Rank">#</th>
+								<th scope="col">Manager</th>
+								<th class="pickem-standings__record" scope="col">Record</th>
+							</tr>
+						</thead>
+						<tbody>
+							<Each of={data.week_leaderboard} as="entry">
+								<LeaderboardRow {...entry}></LeaderboardRow>
+							</Each>
+						</tbody>
+					</table>
+				</If>
 			</section>
 		</div>
 	</div>

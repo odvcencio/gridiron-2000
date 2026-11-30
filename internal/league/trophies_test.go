@@ -1,6 +1,7 @@
 package league
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -30,7 +31,8 @@ func TestPickemBestPickerRanksByPercentThenWinsAndSharesExactTies(t *testing.T) 
 		{Owner: "twin", Picks: picks(1, true, true)},                                  // 2-0, ties clean
 		{Owner: "none", Picks: nil},                                                   // no graded games
 	}}
-	got := winsByKind(pickemSeasonWins(in))[trophyBestPicker]
+	wins, _ := pickemSeasonWins(in)
+	got := winsByKind(wins)[trophyBestPicker]
 	if len(got) != 2 || got[0] != "clean" || got[1] != "twin" {
 		t.Fatalf("best picker = %v, want clean and twin sharing (100%% beats 75%%)", got)
 	}
@@ -41,7 +43,8 @@ func TestPickemBestPickerRanksByPercentThenWinsAndSharesExactTies(t *testing.T) 
 		{Owner: "many", Picks: picks(1, true, true, false, false)},
 		{Owner: "most", Picks: picks(1, true, true, true, false, false, false)},
 	}}
-	got = winsByKind(pickemSeasonWins(in))[trophyBestPicker]
+	wins, _ = pickemSeasonWins(in)
+	got = winsByKind(wins)[trophyBestPicker]
 	if len(got) != 1 || got[0] != "most" {
 		t.Fatalf("best picker = %v, want most (50%% each, most wins)", got)
 	}
@@ -54,7 +57,8 @@ func TestPickemBestWeeklyRecordTiesGoToTheEarlierWeekAndShareWithinIt(t *testing
 		{Owner: "early2", Picks: picks(2, true, true, true)},
 	}}
 	var owners, values []string
-	for _, w := range pickemSeasonWins(in) {
+	wins, _ := pickemSeasonWins(in)
+	for _, w := range wins {
 		if w.Kind == trophyBestWeek {
 			owners = append(owners, w.Owner)
 			values = append(values, w.Value)
@@ -66,7 +70,7 @@ func TestPickemBestWeeklyRecordTiesGoToTheEarlierWeekAndShareWithinIt(t *testing
 }
 
 func TestPickemTrophiesNoDataAwardNothing(t *testing.T) {
-	if got := pickemSeasonWins(pickemTrophyInput{}); len(got) != 0 {
+	if got, _ := pickemSeasonWins(pickemTrophyInput{}); len(got) != 0 {
 		t.Fatalf("season wins with no entrants = %+v", got)
 	}
 	if got := pickemWeekWins(pickemTrophyInput{Entrants: []pickemEntrantPicks{{Owner: "a"}}, Contested: map[int]int{4: 3}}, 4); len(got) != 0 {
@@ -341,7 +345,7 @@ func TestPickemSeasonHighlightsIncludeMostWeeklyWinsAndJoinTies(t *testing.T) {
 	svc, state, _ := weeklyAwardsFixture(t)
 	now := svc.clock()
 	games := svc.pickemSchedule()
-	rows := svc.pickemSeasonHighlights(state, games, now)
+	rows, _ := svc.pickemSeasonHighlights(state, games, now)
 	if len(rows) != 3 || rows[0].Label != "Best Picker" || rows[1].Label != "Best Weekly Record" || !rows[0].Awarded || rows[0].Names != "One" || rows[0].Value != "2-0" {
 		t.Fatalf("highlights = %+v", rows)
 	}
@@ -350,14 +354,14 @@ func TestPickemSeasonHighlightsIncludeMostWeeklyWinsAndJoinTies(t *testing.T) {
 	}
 	// Two entrants who both go 2-0 share the row, in name order.
 	state.Pickems["two@example.com"] = map[string]string{"pick-1": "A", "pick-2": "C"}
-	rows = svc.pickemSeasonHighlights(state, games, now)
+	rows, _ = svc.pickemSeasonHighlights(state, games, now)
 	if rows[0].Names != "One · Two" || rows[1].Names != "One · Two" || rows[2].Names != "One · Two" {
 		t.Fatalf("tied highlights = %+v", rows)
 	}
 	// An unsettled season still shows each award.
 	state.PickemMarkets = map[string]PickemMarket{}
 	open := []GameInfo{{ID: "x", Week: 1, Kickoff: now.Add(time.Hour), Away: "A", Home: "B"}}
-	rows = svc.pickemSeasonHighlights(state, open, now)
+	rows, _ = svc.pickemSeasonHighlights(state, open, now)
 	if len(rows) != 3 || rows[0].Awarded || rows[1].Awarded || rows[2].Awarded || rows[0].Names != "Not awarded yet" {
 		t.Fatalf("placeholder highlights = %+v", rows)
 	}
@@ -372,8 +376,67 @@ func TestPickemMostWeeklyWinsCountsSharedFirstsAcrossSettledWeeks(t *testing.T) 
 			{Owner: "three", Picks: append(picks(3, true, true, true, true, true), picks(4, true)...)},
 		},
 	}
-	winners := winsByKind(pickemSeasonWins(in))[trophyMostWeeklyWins]
+	wins, _ := pickemSeasonWins(in)
+	winners := winsByKind(wins)[trophyMostWeeklyWins]
 	if len(winners) != 2 || winners[0] != "one" || winners[1] != "two" {
 		t.Fatalf("most weeks won = %v, want one and two with two shared weeks each", winners)
+	}
+}
+
+func TestPickemSeasonStandingsRankByWeeksWonThenTotalWinsThenBestWeek(t *testing.T) {
+	svc := newTestService(t, true)
+	now := svc.clock()
+	managers := []struct {
+		name     string
+		wins     [5]int
+		rank     string
+		weeksWon int
+	}{
+		{"Weekly Leader", [5]int{3, 3, 0, 0, 0}, "01", 2},
+		{"Most Total Wins", [5]int{2, 2, 5, 6, 0}, "02", 1},
+		{"Zoe", [5]int{2, 2, 6, 4, 0}, "03", 1},
+		{"Aaron", [5]int{2, 2, 4, 6, 0}, "04", 1},
+		{"Bea", [5]int{2, 2, 4, 6, 0}, "04", 1},
+		{"Live Leader", [5]int{0, 0, 0, 0, 1}, "06", 0},
+	}
+	state := svc.store.Snapshot()
+	var games []GameInfo
+	for i, size := range []int{5, 5, 6, 8, 2} {
+		for j := range size {
+			id := fmt.Sprintf("game-%d-%d", i, j)
+			final := i < 4 || j == 0
+			games = append(games, GameInfo{
+				ID: id, Week: i + 1, Away: "BUF", Home: "MIA", Kickoff: now.Add(-time.Hour),
+				AwayScore: 10, HomeScore: 20, ScoresPresent: final, Final: final,
+			})
+			for _, manager := range managers {
+				email := strings.ReplaceAll(strings.ToLower(manager.name), " ", "-") + "@example.com"
+				state.Members[email] = Member{Name: manager.name}
+				if state.Pickems[email] == nil {
+					state.Pickems[email] = make(map[string]string)
+				}
+				pick := "BUF"
+				if j < manager.wins[i] {
+					pick = "MIA"
+				}
+				state.Pickems[email][id] = pick
+			}
+		}
+	}
+	state.PickemMarkets = frozenPickemMarkets(games)
+	_, standings := svc.pickemSeasonHighlights(state, games, now)
+	season := svc.pickemLeaderboard(state, games, games, now, standings)
+	if len(season) != len(managers) {
+		t.Fatalf("season standings = %+v, want %d managers", season, len(managers))
+	}
+	for i, manager := range managers {
+		row := season[i]
+		if row.Name != manager.name || row.Rank != manager.rank || row.WeeksWon != manager.weeksWon || !row.ShowWeeksWon {
+			t.Errorf("season entry %d = %+v, want %+v", i, row, manager)
+		}
+	}
+	weekly := svc.pickemLeaderboard(state, gamesInWeek(games, 5), games, now, nil)
+	if row := weekly[0]; row.Name != "Live Leader" || row.Record != "1-0" || row.ShowWeeksWon {
+		t.Fatalf("week 5 first place = %+v, want Live Leader with a 1-0 record", row)
 	}
 }

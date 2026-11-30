@@ -8822,7 +8822,86 @@ body.is-on-clock .draft-clock-panel {
 .pickem-boards {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
   gap: var(--space-md);
+}
+
+.pickem-boards > .player-pool {
+  padding-inline: var(--space-md);
+}
+
+.pickem-standings {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: var(--type-sm);
+}
+
+.pickem-standings th,
+.pickem-standings td {
+  border-bottom: 1px solid var(--color-border);
+  padding: var(--space-xs);
+  text-align: left;
+}
+
+.pickem-standings thead th {
+  color: var(--color-text-muted);
+  font-size: var(--type-xs);
+}
+
+.pickem-standings__rank {
+  width: 2rem;
+}
+
+.pickem-standings .pickem-standings__record,
+.pickem-standings .pickem-standings__weeks {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.pickem-standings__record {
+  width: 4.5rem;
+}
+
+.pickem-standings__weeks {
+  width: 5.25rem;
+}
+
+.pickem-standings__manager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-xs);
+  overflow-wrap: anywhere;
+}
+
+.pickem-standings__manager .position-chip:empty {
+  display: none;
+}
+
+.pickem-standing-order {
+  margin-top: var(--space-sm);
+}
+
+@container player-pool (max-width: 22rem) {
+  .pickem-standings th,
+  .pickem-standings td {
+    padding-inline: 0.25rem;
+  }
+
+  .pickem-standings__rank {
+    width: 1.75rem;
+  }
+
+  .pickem-standings__weeks {
+    width: 4.75rem;
+  }
+}
+
+@container page-layout (max-width: 50rem) {
+  .pickem-boards {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .pickem-home-panel {
@@ -21962,6 +22041,11 @@ body.is-on-clock .draft-command__pill-sentence {
 .pickem-trophy__names {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.pickem-trophy__value,
+.pickem-week-record__winner b {
+  white-space: nowrap;
 }
 
 .pickem-trophy[data-awarded="true"] .pickem-trophy__value {

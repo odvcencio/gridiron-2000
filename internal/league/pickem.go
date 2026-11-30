@@ -1,6 +1,7 @@
 package league
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -1019,8 +1020,9 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 		})
 	}
 
-	seasonLeaderboard := s.pickemLeaderboard(state, allGames, allGames, now)
-	weekLeaderboard := s.pickemLeaderboard(state, weekGames, allGames, now)
+	seasonHighlights, standings := s.pickemSeasonHighlights(state, allGames, now)
+	seasonLeaderboard := s.pickemLeaderboard(state, allGames, allGames, now, standings)
+	weekLeaderboard := s.pickemLeaderboard(state, weekGames, allGames, now, nil)
 
 	// A week whose last game has gone final is a closed book: the sheet
 	// stops being a form and starts being the record. weekSettled drives
@@ -1044,7 +1046,6 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 		weekStateNote = fmt.Sprintf("%d of %d games are locked. The rest accept picks until their own kickoff.", len(games)-voidCount-openCount, len(games)-voidCount)
 	}
 	weekWinnerNames, weekWinnerRecord, hasWeekWinner := pickemWeekWinner(weekLeaderboard)
-	seasonHighlights := s.pickemSeasonHighlights(state, allGames, now)
 
 	seasonRecord := tallyPicks(allGames, state.PickemMarkets, viewerPicks, viewerEnteredAt, now)
 	weekRecord := tallyPicks(weekGames, state.PickemMarkets, viewerPicks, viewerEnteredAt, now)
@@ -1149,39 +1150,45 @@ func pickemNotEnteredNames(state PersistedState) []string {
 // because LeaderboardRow (page.gsx) is a strict component and reads it
 // through a spread.
 type PickemLeaderboardEntry struct {
-	Rank    string
-	Name    string
-	Team    string
-	Correct int
-	Total   int
-	Wins    int
-	Losses  int
+	Rank         string
+	Name         string
+	Team         string
+	Correct      int
+	Total        int
+	Wins         int
+	Losses       int
+	Record       string
+	WeeksWon     int
+	ShowWeeksWon bool
 	// TrophyHref deep-links the name to that manager's trophy case.
 	TrophyHref string
+	bestWeek   PickemATSRecord
 }
 
-// assignSharedRanks sets each entry's Rank from its position in an
-// already correct-descending, name-tiebroken sort, using competition
-// ranking: entries tied on Correct share one rank, and the next distinct
-// score jumps ahead by the tied count (01, 01, 03 — never 01, 01, 02).
+func pickemLeaderboardCompare(a, b PickemLeaderboardEntry) int {
+	if weeks := cmp.Compare(a.WeeksWon, b.WeeksWon); weeks != 0 {
+		return weeks
+	}
+	if wins := cmp.Compare(a.Wins, b.Wins); wins != 0 {
+		return wins
+	}
+	return pickemRecordCompare(a.bestWeek, b.bestWeek)
+}
+
+// assignSharedRanks gives equal entries the same competition rank.
 func assignSharedRanks(out []PickemLeaderboardEntry) {
 	rank := 0
-	prevCorrect := -1
 	for index := range out {
-		correct := out[index].Correct
-		if index == 0 || correct != prevCorrect {
+		if index == 0 || pickemLeaderboardCompare(out[index], out[index-1]) != 0 {
 			rank = index + 1
 		}
 		out[index].Rank = fmt.Sprintf("%02d", rank)
-		prevCorrect = correct
 	}
 }
 
-// pickemLeaderboard ranks established season entrants by ATS wins within the
-// requested games. The same persisted first-submission instant drives the
-// season and weekly boards, so an entrant remains visible after skipping a
-// later week.
-func (s *Service) pickemLeaderboard(state PersistedState, games, entryGames []GameInfo, now time.Time) []PickemLeaderboardEntry {
+// pickemLeaderboard uses settled weekly standings for the season board and
+// ATS wins for a single week's board.
+func (s *Service) pickemLeaderboard(state PersistedState, games, entryGames []GameInfo, now time.Time, standings map[string]pickemSeasonStanding) []PickemLeaderboardEntry {
 	tallies := make(map[string]PickemATSRecord)
 	for owner, picks := range state.Pickems {
 		enteredAt := effectivePickemEnteredAt(state, owner, entryGames)
@@ -1193,6 +1200,7 @@ func (s *Service) pickemLeaderboard(state PersistedState, games, entryGames []Ga
 	out := make([]PickemLeaderboardEntry, 0, len(tallies))
 	for email, entry := range tallies {
 		member := state.Members[email]
+		standing := standings[email]
 		name := strings.TrimSpace(member.Name)
 		if name == "" {
 			name = strings.Split(email, "@")[0]
@@ -1202,20 +1210,27 @@ func (s *Service) pickemLeaderboard(state PersistedState, games, entryGames []Ga
 			team = s.teamAbbreviation(member.TeamID)
 		}
 		out = append(out, PickemLeaderboardEntry{
-			TrophyHref: TrophyManagerHref(email),
-			Name:       name,
-			Team:       team,
-			Correct:    entry.Wins,
-			Total:      entry.Wins + entry.Losses,
-			Wins:       entry.Wins,
-			Losses:     entry.Losses,
+			TrophyHref:   TrophyManagerHref(email),
+			Name:         name,
+			Team:         team,
+			Correct:      entry.Wins,
+			Total:        entry.Wins + entry.Losses,
+			Wins:         entry.Wins,
+			Losses:       entry.Losses,
+			Record:       pickemRecordText(entry),
+			WeeksWon:     standing.weeksWon,
+			ShowWeeksWon: standings != nil,
+			bestWeek:     standing.bestWeek,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Wins != out[j].Wins {
-			return out[i].Wins > out[j].Wins
+		if cmp := pickemLeaderboardCompare(out[i], out[j]); cmp != 0 {
+			return cmp > 0
 		}
-		return out[i].Name < out[j].Name
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].TrophyHref < out[j].TrophyHref
 	})
 	assignSharedRanks(out)
 	return out

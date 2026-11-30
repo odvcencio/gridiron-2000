@@ -120,14 +120,20 @@ func (e pickemEntrantPicks) record(filter func(pickemGradedPick) bool) PickemATS
 	return r
 }
 
-// pickemSeasonWins awards Best Picker, Best Weekly Record and Most Weekly Wins.
+type pickemSeasonStanding struct {
+	weeksWon int
+	bestWeek PickemATSRecord
+}
+
+// pickemSeasonWins calculates season trophies and the standings tiebreakers.
 //
 // Best Picker: best record over all settled weeks; ties go to win
 // percentage, then wins, and anyone still level shares it.
 // Best Weekly Record: best single-week record; ties go to win percentage,
 // then wins, then the earlier week, and anyone still level shares it.
-func pickemSeasonWins(in pickemTrophyInput) []trophyWin {
+func pickemSeasonWins(in pickemTrophyInput) ([]trophyWin, map[string]pickemSeasonStanding) {
 	var out []trophyWin
+	standings := make(map[string]pickemSeasonStanding, len(in.Entrants))
 
 	var best PickemATSRecord
 	var owners []string
@@ -165,7 +171,11 @@ func pickemSeasonWins(in pickemTrophyInput) []trophyWin {
 			}
 			byWeek[p.Week] = r
 		}
+		var standing pickemSeasonStanding
 		for week, r := range byWeek {
+			if standing.bestWeek.Wins+standing.bestWeek.Losses == 0 || pickemRecordCompare(r, standing.bestWeek) > 0 {
+				standing.bestWeek = r
+			}
 			cmp := 1
 			if len(owners) > 0 {
 				cmp = pickemRecordCompare(r, bestWeekRecord)
@@ -185,25 +195,27 @@ func pickemSeasonWins(in pickemTrophyInput) []trophyWin {
 				owners = append(owners, e.Owner)
 			}
 		}
+		standings[e.Owner] = standing
 	}
 	for _, owner := range owners {
 		out = append(out, trophyWin{Kind: trophyBestWeek, Owner: owner, Value: fmt.Sprintf("%s · Week %d", pickemRecordText(bestWeekRecord), bestWeek)})
 	}
 
-	weeklyWins := make(map[string]int)
 	mostWins := 0
 	for week := range in.Contested {
 		for _, win := range pickemWeeklyWinners(in, week) {
-			weeklyWins[win.Owner]++
-			mostWins = max(mostWins, weeklyWins[win.Owner])
+			standing := standings[win.Owner]
+			standing.weeksWon++
+			standings[win.Owner] = standing
+			mostWins = max(mostWins, standing.weeksWon)
 		}
 	}
 	for _, e := range in.Entrants {
-		if mostWins > 0 && weeklyWins[e.Owner] == mostWins {
+		if mostWins > 0 && standings[e.Owner].weeksWon == mostWins {
 			out = append(out, trophyWin{Kind: trophyMostWeeklyWins, Owner: e.Owner, Value: CountNoun(mostWins, "week") + " won"})
 		}
 	}
-	return out
+	return out, standings
 }
 
 // pickemWeeklyWinners uses the weekly leaderboard's wins-first rule. Every
@@ -343,7 +355,7 @@ func pickemTrophyInputFor(state PersistedState, allGames []GameInfo, weeks []int
 
 // pickemTrophyWins is every pick'em trophy win across all settled weeks.
 func pickemTrophyWins(in pickemTrophyInput, weeks []int) []trophyWin {
-	out := pickemSeasonWins(in)
+	out, _ := pickemSeasonWins(in)
 	for _, week := range weeks {
 		out = append(out, pickemWeekWins(in, week)...)
 	}
@@ -361,13 +373,14 @@ type PickemTrophy struct {
 	Awarded bool
 }
 
-// pickemSeasonHighlights lists the Pick'em season trophies and their leaders.
-func (s *Service) pickemSeasonHighlights(state PersistedState, allGames []GameInfo, now time.Time) []PickemTrophy {
+// pickemSeasonHighlights supplies the trophies and standings from settled weeks.
+func (s *Service) pickemSeasonHighlights(state PersistedState, allGames []GameInfo, now time.Time) ([]PickemTrophy, map[string]pickemSeasonStanding) {
 	weeks := pickemSettledWeeks(allGames, state.PickemMarkets)
-	var wins []trophyWin
+	var in pickemTrophyInput
 	if len(weeks) > 0 {
-		wins = pickemSeasonWins(pickemTrophyInputFor(state, allGames, weeks, now))
+		in = pickemTrophyInputFor(state, allGames, weeks, now)
 	}
+	wins, standings := pickemSeasonWins(in)
 	out := make([]PickemTrophy, 0, 3)
 	for _, kind := range []string{trophyBestPicker, trophyBestWeek, trophyMostWeeklyWins} {
 		def := trophyDefFor(kind)
@@ -385,7 +398,7 @@ func (s *Service) pickemSeasonHighlights(state PersistedState, allGames []GameIn
 		}
 		out = append(out, row)
 	}
-	return out
+	return out, standings
 }
 
 // pickemDisplayName is the leaderboard's own naming rule: the member's name,

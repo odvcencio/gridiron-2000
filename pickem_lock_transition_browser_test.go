@@ -13,6 +13,7 @@ import (
 
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
+	leaguepkg "gridiron-2000/internal/league"
 )
 
 // pickemLockQAScheduleCSV is a small real schedule snapshot rather than an
@@ -76,6 +77,72 @@ type pickemLockQAViewport struct {
 	name   string
 	width  int64
 	height int64
+}
+
+func TestBrowserPickemStandingsKeepRecordsOnOneLine(t *testing.T) {
+	root := browserAppRoot(t)
+	statsRoot := t.TempDir()
+	writePickemLockQASnapshot(t, statsRoot, pickemLockQAFinalScheduleCSV, pickemLockQAScheduleManifest)
+	dataFile := filepath.Join(t.TempDir(), "league-state.json")
+	store := leaguepkg.NewStore(dataFile)
+	for _, pick := range []struct{ owner, game, team string }{
+		{"manager1@sim.test", "g-win", "MIA"},
+		{"manager1@sim.test", "g-loss", "KC"},
+		{"manager1@sim.test", "g-push", "NYJ"},
+		{"manager2@sim.test", "g-win", "BUF"},
+		{"manager2@sim.test", "g-loss", "KC"},
+	} {
+		if err := store.SetPickem(pick.owner, pick.game, pick.team, pickemLockQAStart); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	child := startSimChild(t, dataFile, "GOSX_APP_ROOT="+root, "OPEN_STATS_ROOT="+statsRoot, "NFL_SEASON=2026", "GRIDIRON_TEST_CLOCK="+pickemLockQAFinal.Format(time.RFC3339))
+	league := seatLeagueWith(t, child, true)
+	ctx := newBrowserContext(t, chromePath(t))
+	const season = `table[aria-labelledby="pickem-season-standings"]`
+	const week = `table[aria-labelledby="pickem-week-standings"]`
+	for _, viewport := range []pickemLockQAViewport{{"narrow-phone", 320, 844}, {"tablet", 1024, 900}, {"desktop", 1440, 900}} {
+		signInBrowserSeat(t, ctx, child, league.bots[0], "/pickem?week=1", viewport.width, viewport.height)
+		var weeks string
+		if err := chromedp.Run(ctx, chromedp.Text(season+` tbody tr:first-child .pickem-standings__weeks`, &weeks, chromedp.ByQuery)); err != nil {
+			t.Fatal(err)
+		}
+		if weeks != "1" {
+			t.Fatalf("week winner's count = %q, want 1", weeks)
+		}
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector(".pickem-boards").scrollIntoView({block: "start", behavior: "instant"}); window.scrollBy(0, -72);`, nil)); err != nil {
+			t.Fatal(err)
+		}
+		if dir := os.Getenv("GRIDIRON_PICKEM_UX_PROOF"); dir != "" {
+			var shot []byte
+			if err := chromedp.Run(ctx, chromedp.CaptureScreenshot(&shot)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "standings-"+viewport.name+".png"), shot, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var fits bool
+		if err := chromedp.Run(ctx, chromedp.Evaluate(fmt.Sprintf(`(() => {
+			const tables = [%q, %q].map(selector => document.querySelector(selector));
+			return !tables[1].querySelector(".pickem-standings__weeks") && tables.every(table =>
+				[...table.querySelectorAll(".pickem-standings__record b")].every(record => {
+					record.textContent = "120-124";
+					const rects = record.getClientRects();
+					return rects.length === 1 && rects[0].left >= record.closest("td").getBoundingClientRect().left;
+				})
+			);
+		})()`, season, week), &fits)); err != nil {
+			t.Fatal(err)
+		}
+		if !fits {
+			t.Fatalf("%s: a record wrapped or overflowed its column, or the weekly table showed a season count", viewport.name)
+		}
+		assertPickemLockQAOverflow(t, ctx, viewport, "standings")
+	}
 }
 
 type pickemLockQADOMMetrics struct {
