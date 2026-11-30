@@ -114,6 +114,16 @@ func (b *Bot) Prime() error {
 		return err
 	}
 	if b.csrf = csrfTokenFrom(html); b.csrf == "" {
+		// Recent GoSX versions do not create a session merely by rendering
+		// an anonymous CSRF field. The harness header supplies an identity but
+		// not a session, so establish one through the test sign-in route.
+		html, err = b.get("/test/signin?user=" + url.QueryEscape(b.identity()) + "&to=" + url.QueryEscape("/join"))
+		if err != nil {
+			return err
+		}
+		b.csrf = csrfTokenFrom(html)
+	}
+	if b.csrf == "" {
 		// an already-seated viewer is redirected to /team; take the token there
 		html, err = b.get("/team")
 		if err != nil {
