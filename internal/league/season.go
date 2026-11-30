@@ -39,12 +39,15 @@ const weekCloseKickoffUnavailableReason = "kickoff timing unavailable"
 // WeekFingerprint changes with the active scoring week, not each live play.
 // Open pages use it to refresh their week selectors and season summaries.
 func (s *Service) WeekFingerprint() string {
-	state := s.store.Snapshot()
-	if state.Schedule == nil {
-		return fmt.Sprintf("calendar:%d", lineupCurrentWeekAt(s.schedule(), s.clock()))
+	s.store.mu.RLock()
+	if schedule := s.store.state.Schedule; schedule != nil {
+		week := currentScheduleWeek(*schedule)
+		fingerprint := fmt.Sprintf("%d:%d:%t:%s", schedule.Season, week, weekIsFinalInSchedule(schedule, week), s.store.state.Phase)
+		s.store.mu.RUnlock()
+		return fingerprint
 	}
-	week := currentScheduleWeek(*state.Schedule)
-	return fmt.Sprintf("%d:%d:%t:%s", state.Schedule.Season, week, weekIsFinalInSchedule(state.Schedule, week), state.Phase)
+	s.store.mu.RUnlock()
+	return fmt.Sprintf("calendar:%d", lineupCurrentWeekAt(s.schedule(), s.clock()))
 }
 
 // weekCloseLastKickoff returns the latest authoritative kickoff for week.

@@ -127,12 +127,14 @@ func TestScoresLiveHubPushesChangesAndRepairsAStaleReconnect(t *testing.T) {
 
 func TestScoresLiveBindingsAreDeclared(t *testing.T) {
 	for path, want := range map[string][]string{
-		"page.gsx":               {`data-gosx-live-on="scores:changed"`},
-		"page.server.go":         {"EnableBootstrap()", `BindHub(ScoresLiveHubName, ScoresLiveBindingPath(), nil)`},
-		"../page.gsx":            {`data-gosx-live-on="scores:changed"`},
-		"../page.server.go":      {"EnableBootstrap()", "matchupspage.ScoresLiveHubName", "matchupspage.ScoresLiveBindingPath()"},
-		"../team/page.gsx":       {`data-gosx-region-on="scores:changed"`},
-		"../team/page.server.go": {"matchupspage.ScoresLiveHubName", "matchupspage.ScoresLiveBindingPath()"},
+		"page.gsx":                  {`data-gosx-live-on="scores:changed"`},
+		"page.server.go":            {"EnableBootstrap()", `BindHub(ScoresLiveHubName, ScoresLiveBindingPath(), nil)`},
+		"../page.gsx":               {`data-gosx-live-on="scores:changed"`},
+		"../page.server.go":         {"EnableBootstrap()", "matchupspage.ScoresLiveHubName", "matchupspage.ScoresLiveBindingPath()"},
+		"../team/page.gsx":          {`data-gosx-region-on="scores:changed roster:changed"`},
+		"../team/page.server.go":    {"matchupspage.ScoresLiveHubName", "matchupspage.RosterLiveBindingPath("},
+		"../players/page.gsx":       {`data-gosx-region-on="roster:changed"`},
+		"../players/page.server.go": {"matchupspage.ScoresLiveHubName", "matchupspage.RosterLiveBindingPath("},
 	} {
 		source, err := os.ReadFile(path)
 		if err != nil {
@@ -146,9 +148,38 @@ func TestScoresLiveBindingsAreDeclared(t *testing.T) {
 	}
 }
 
-func dialScoresLive(t *testing.T, serverURL, since string) *websocket.Conn {
+func TestRosterLivePushAndReconnectRepair(t *testing.T) {
+	var rosterVersion atomic.Int64
+	rosterVersion.Store(4)
+	updates := newScoresLive(func() int64 { return 1 }, nil)
+	updates.rosterVersion = rosterVersion.Load
+	server := httptest.NewServer(updates.handler(func(*http.Request) bool { return true }))
+	defer server.Close()
+
+	pool := dialScoresLive(t, server.URL, "1", "4")
+	defer pool.Close()
+	readScoresEvent(t, pool, "__welcome")
+	rosterVersion.Store(5)
+	updates.BroadcastRoster(5)
+	if got := readScoresEvent(t, pool, rosterLiveEvent); got.Version != 5 {
+		t.Fatalf("roster change version = %d, want 5", got.Version)
+	}
+
+	team := dialScoresLive(t, server.URL, "1", "4")
+	defer team.Close()
+	readScoresEvent(t, team, "__welcome")
+	if got := readScoresEvent(t, team, rosterLiveEvent); got.Version != 5 {
+		t.Fatalf("reconnect repair version = %d, want 5", got.Version)
+	}
+}
+
+func dialScoresLive(t *testing.T, serverURL, since string, rosterSince ...string) *websocket.Conn {
 	t.Helper()
-	target := "ws" + strings.TrimPrefix(serverURL, "http") + ScoresLiveHubPath + "?" + url.Values{scoresLiveSinceKey: []string{since}}.Encode()
+	query := url.Values{scoresLiveSinceKey: {since}}
+	if len(rosterSince) > 0 {
+		query.Set(rosterLiveSinceKey, rosterSince[0])
+	}
+	target := "ws" + strings.TrimPrefix(serverURL, "http") + ScoresLiveHubPath + "?" + query.Encode()
 	header := http.Header{"Origin": []string{serverURL}}
 	connection, response, err := websocket.DefaultDialer.Dial(target, header)
 	if err != nil {

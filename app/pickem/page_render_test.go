@@ -183,11 +183,10 @@ func TestPickemPageRendersGameRowsWithRealSchedule(t *testing.T) {
 	if !strings.Contains(body, "rank-row") {
 		t.Fatalf("expected the graded pick to reach the season leaderboard as a real rank-row, got: %s", body)
 	}
-	// The season leaderboard carries the two season highlights. Week 2 still
-	// holds open games, so nothing has settled: both rows render as
+	// Week 2 still holds open games, so the season highlights render as
 	// placeholders (no layout shift when a week settles), each with its tie
 	// rule as visible text, and the trophy case is one link away.
-	for _, want := range []string{"Season highlights, settled weeks only", "Best Picker", "Best Weekly Record", "Not awarded yet", "Ties go to win percentage, then wins", "See every trophy, by week or by manager"} {
+	for _, want := range []string{"Season highlights, settled weeks only", "Best Picker", "Best Weekly Record", "Most Weekly Pick’em Wins", "Not awarded yet", "Ties go to win percentage, then wins", "See every trophy, by week or by manager"} {
 		if !strings.Contains(compactBody, want) {
 			t.Fatalf("expected season highlight %q in rendered page, got: %s", want, body)
 		}

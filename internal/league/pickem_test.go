@@ -1078,7 +1078,7 @@ func TestGradePickemAgainstFrozenSpread(t *testing.T) {
 	}
 }
 
-func TestPickemPushUsesGameWinnerAcrossProjections(t *testing.T) {
+func TestLegacyPickemPushUsesGameWinnerAcrossProjections(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		line      int
@@ -1108,6 +1108,16 @@ func TestPickemPushUsesGameWinnerAcrossProjections(t *testing.T) {
 					game.AwayScore, game.HomeScore = 0, 0
 				}
 				service.SetScheduleSource(func() []GameInfo { return []GameInfo{game} })
+				// This market froze before new lines started using half-points.
+				service.store.mu.Lock()
+				service.store.state.PickemMarkets[game.ID] = PickemMarket{
+					LineTenths: tc.line, LinePresent: true, Frozen: true, LockAt: game.Kickoff,
+				}
+				err := service.store.persistLocked(colPickemMarkets)
+				service.store.mu.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
 				if err := service.pickemMarketTick(now); err != nil {
 					t.Fatal(err)
 				}

@@ -211,7 +211,9 @@ type Store struct {
 	// showed a player they had just dropped (owner report, 2026-09-16).
 	// In-memory, monotonic within one process, deliberately not persisted —
 	// the same shape as scheduleGeneration and lockerGeneration.
-	rosterGeneration int64
+	rosterGeneration    int64
+	rosterCommitVersion int64
+	rosterCommitSink    func(int64)
 }
 
 func NewStore(filePath string) *Store {
@@ -4795,8 +4797,11 @@ func (s *Store) persistLocked(cols ...collectionID) error {
 		s.dirty = s.poisonedDirty
 		return err
 	}
+	const rosterMoves = 1<<colPicks | 1<<colTransactions | 1<<colLineups | 1<<colRosterZones
+	hasRosterChange := false
 	for _, id := range cols {
 		s.dirty |= 1 << uint(id)
+		hasRosterChange = hasRosterChange || rosterMoves&(1<<uint(id)) != 0
 		if rosterLedgerCollections[id] {
 			// Bump on the DECLARATION, not on a successful write. Older
 			// mutators update s.state before reaching this boundary, so a
@@ -4806,12 +4811,16 @@ func (s *Store) persistLocked(cols ...collectionID) error {
 			s.rosterGeneration++
 		}
 	}
-	if s.db == nil {
-		return nil
-	}
 	if s.dirty == 0 {
 		return nil
 	}
+	if s.db == nil {
+		if hasRosterChange {
+			s.publishRosterCommitLocked()
+		}
+		return nil
+	}
+	hasRosterChange = s.dirty&rosterMoves != 0
 	if err := s.writeDirtyLocked(); err != nil {
 		// Keep the latest ordinary failure visible to readiness. A later
 		// successful write is the only place that clears it; a no-op or
@@ -4827,8 +4836,18 @@ func (s *Store) persistLocked(cols ...collectionID) error {
 	// when it proves the desired pair landed.
 	if s.lastPersistRows > 0 {
 		s.persistenceWriteError = nil
+		if hasRosterChange {
+			s.publishRosterCommitLocked()
+		}
 	}
 	return nil
+}
+
+func (s *Store) publishRosterCommitLocked() {
+	s.rosterCommitVersion++
+	if s.rosterCommitSink != nil {
+		s.rosterCommitSink(s.rosterCommitVersion)
+	}
 }
 
 func cloneState(in PersistedState) PersistedState {

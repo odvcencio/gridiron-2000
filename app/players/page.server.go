@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	matchupspage "gridiron-2000/app/matchups"
 	"gridiron-2000/internal/league"
 	"m31labs.dev/gosx/action"
 	"m31labs.dev/gosx/route"
@@ -165,6 +166,7 @@ func init() {
 		Load: func(ctx *route.RouteContext, page route.FilePage) (any, error) {
 			ctx.NoStore()
 			ctx.Runtime().EnableBootstrap()
+			ctx.Runtime().BindHub(matchupspage.ScoresLiveHubName, matchupspage.RosterLiveBindingPath(league.Default().RosterCommitVersion()), nil)
 			data := league.Default().PlayersData(ctx.Request)
 			// No primary_action (larch's PageActionBar contract, item 2, wave
 			// 7b): the sticky search-and-filter rail (.pool-filter-rail,

@@ -106,6 +106,45 @@ func TestReconcilePickemMarketsVoidsMissingLineAtLock(t *testing.T) {
 	}
 }
 
+func TestReconcilePickemMarketsGivesNewWholePointLinesToTheUnderdog(t *testing.T) {
+	eastern := easternTestLocation(t)
+	lockAt := time.Date(2026, 9, 24, 20, 15, 0, 0, eastern)
+	store := NewStore(filepath.Join(t.TempDir(), "state.json"))
+	defer store.Close()
+	games := []GameInfo{
+		{ID: "home-favored", SpreadLineTenths: 30, HomeScore: 23, AwayScore: 20},
+		{ID: "away-favored", SpreadLineTenths: -30, HomeScore: 20, AwayScore: 23},
+		{ID: "pickem", SpreadLineTenths: 0, HomeScore: 20, AwayScore: 20},
+		{ID: "half-point", SpreadLineTenths: 35, HomeScore: 23, AwayScore: 20},
+	}
+	wantLines := []int{35, -35, 5, 35}
+	wantWinners := []string{"BUF", "MIA", "BUF", "BUF"}
+	for i := range games {
+		games[i].Week, games[i].Kickoff = 3, lockAt
+		games[i].Away, games[i].Home = "BUF", "MIA"
+		games[i].SpreadLinePresent, games[i].ScoresPresent, games[i].Final = true, true, true
+		games[i].SourceObservedAt = lockAt.Add(-time.Minute)
+	}
+	for _, at := range []time.Time{lockAt.Add(-time.Minute), lockAt} {
+		if err := store.ReconcilePickemMarkets(at, games, eastern); err != nil {
+			t.Fatal(err)
+		}
+		markets := store.Snapshot().PickemMarkets
+		for i, game := range games {
+			market := markets[game.ID]
+			if market.LineTenths != wantLines[i] {
+				t.Errorf("%s at %s line = %d, want %d", game.ID, at, market.LineTenths, wantLines[i])
+			}
+			if at.Equal(lockAt) {
+				grade := gradePickemAt(game, market, wantWinners[i], time.Time{}, at)
+				if !market.Frozen || grade.Outcome != pickemWin || grade.Push {
+					t.Errorf("%s at lock market = %+v, grade = %+v", game.ID, market, grade)
+				}
+			}
+		}
+	}
+}
+
 func TestReconcilePickemMarketsConcurrentFreezeIsImmutable(t *testing.T) {
 	eastern := easternTestLocation(t)
 	store := NewStore(filepath.Join(t.TempDir(), "state.json"))

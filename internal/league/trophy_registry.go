@@ -48,6 +48,7 @@ var trophyRegistry = []TrophyDef{
 	{Kind: trophyHotStreak, Title: "Hot Streak", Description: "Hold the longest fantasy winning run.", Category: "streaks", Scope: "season", Season: true, Team: true, Rule: "Longest run of weekly fantasy wins (2 or more). A loss or tie ends a run. Ties for the longest run share it.", Evaluate: ruleHotStreak},
 	{Kind: trophyBestPicker, Title: "Best Picker", Description: "The season Pick'em champion; current leader until the season ends.", Category: "pickem", Scope: "season", Season: true, Rule: "Best Pick'em record across settled weeks. Ties go to win percentage, then wins; anyone still level shares it.", Evaluate: ruleBestPicker},
 	{Kind: trophyBestWeek, Title: "Best Weekly Record", Description: "Put together the best week of picks.", Category: "pickem", Scope: "season", Season: true, Rule: "Best single-week Pick'em record of the season. Ties go to win percentage, then wins, then the earlier week; anyone still level shares it.", Evaluate: ruleBestWeek},
+	{Kind: trophyMostWeeklyWins, Title: "Most Weekly Pick’em Wins", Description: "Finish first in the most weeks.", Category: "pickem", Scope: "season", Season: true, Rule: "Finish first in the most settled weeks. A shared weekly win counts for each leader. Tied season leaders share the trophy.", Evaluate: ruleMostWeeklyWins},
 	{Kind: "clutch_closer", Title: "Clutch Closer", Description: "Finish the week's picks strong.", Category: "pickem", Scope: "week", Rule: "Correctly pick the last game by kickoff in a settled week. Simultaneous kickoffs use game ID order. Everyone qualifying earns it; a void last game awards nothing.", Evaluate: ruleClutchCloser},
 	{Kind: "pickem_streak", Title: "Longest Pick'em Streak", Description: "Keep calling games correctly.", Category: "streaks", Scope: "season", Season: true, Rule: "Longest correct-pick run across settled weeks in kickoff order. Wrong or missed picks end a run; voids neither extend nor break it. Exact ties share it.", Evaluate: ruleLongestPickemStreak},
 	{Kind: "win_streak_2", Title: "Winning Streak · Bronze", Description: "Two wins in a row.", Category: "streaks", Scope: "week", Team: true, Tier: TrophyTier{"bronze", 2}, Rule: "Win 2 consecutive played, closed weeks. A loss or tie resets the run; byes pause it. Everyone qualifying earns it once per season.", Evaluate: ruleWinStreak2},
@@ -152,11 +153,10 @@ type trophyTeamWeek struct {
 
 func (s *Service) trophyContext(state PersistedState, now time.Time) *trophyContext {
 	c := &trophyContext{service: s, state: state, now: now, roster: CurrentRoster(), games: s.pickemSchedule(), evidence: map[int][]trophyTeamWeek{}}
-	team, pick := s.fantasyTrophyWins(state)
-	c.legacy = append(team, pick...)
+	c.legacy = s.fantasyTrophyWins(state)
 	c.settled = pickemSettledWeeks(c.games, state.PickemMarkets)
 	c.pickem = pickemTrophyInputFor(state, c.games, c.settled, now)
-	c.legacy = append(c.legacy, pickemTrophyWins(state, c.games, now)...)
+	c.legacy = append(c.legacy, pickemTrophyWins(c.pickem, c.settled)...)
 	if state.Schedule != nil {
 		for _, wk := range state.Schedule.Weeks {
 			if len(wk.Matchups) > 0 && scheduleWeekIsFinal(wk) {
@@ -205,8 +205,9 @@ func ruleHotStreak(c *trophyContext) trophyResult {
 	r.Progress = fantasyStreak(c, "", 2, false).Progress
 	return r
 }
-func ruleBestPicker(c *trophyContext) trophyResult { return legacyTrophy(c, trophyBestPicker) }
-func ruleBestWeek(c *trophyContext) trophyResult   { return legacyTrophy(c, trophyBestWeek) }
+func ruleBestPicker(c *trophyContext) trophyResult     { return legacyTrophy(c, trophyBestPicker) }
+func ruleBestWeek(c *trophyContext) trophyResult       { return legacyTrophy(c, trophyBestWeek) }
+func ruleMostWeeklyWins(c *trophyContext) trophyResult { return legacyTrophy(c, trophyMostWeeklyWins) }
 
 // historyAtClose keeps roster replay on the same side of the close boundary
 // as the pinned lineup. Legacy closes fall back to the transaction's week.

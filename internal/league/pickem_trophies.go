@@ -120,7 +120,7 @@ func (e pickemEntrantPicks) record(filter func(pickemGradedPick) bool) PickemATS
 	return r
 }
 
-// pickemSeasonWins awards Best Picker and Best Weekly Record.
+// pickemSeasonWins awards Best Picker, Best Weekly Record and Most Weekly Wins.
 //
 // Best Picker: best record over all settled weeks; ties go to win
 // percentage, then wins, and anyone still level shares it.
@@ -189,7 +189,41 @@ func pickemSeasonWins(in pickemTrophyInput) []trophyWin {
 	for _, owner := range owners {
 		out = append(out, trophyWin{Kind: trophyBestWeek, Owner: owner, Value: fmt.Sprintf("%s · Week %d", pickemRecordText(bestWeekRecord), bestWeek)})
 	}
+
+	weeklyWins := make(map[string]int)
+	mostWins := 0
+	for week := range in.Contested {
+		for _, win := range pickemWeeklyWinners(in, week) {
+			weeklyWins[win.Owner]++
+			mostWins = max(mostWins, weeklyWins[win.Owner])
+		}
+	}
+	for _, e := range in.Entrants {
+		if mostWins > 0 && weeklyWins[e.Owner] == mostWins {
+			out = append(out, trophyWin{Kind: trophyMostWeeklyWins, Owner: e.Owner, Value: CountNoun(mostWins, "week") + " won"})
+		}
+	}
 	return out
+}
+
+// pickemWeeklyWinners uses the weekly leaderboard's wins-first rule. Every
+// entrant tied for first gets one win for the week.
+func pickemWeeklyWinners(in pickemTrophyInput, week int) []trophyWin {
+	inWeek := func(p pickemGradedPick) bool { return p.Week == week }
+	var winners []trophyWin
+	best := 0
+	for _, entrant := range in.Entrants {
+		record := entrant.record(inWeek)
+		if record.Wins == 0 || record.Wins < best {
+			continue
+		}
+		if record.Wins > best {
+			best = record.Wins
+			winners = winners[:0]
+		}
+		winners = append(winners, trophyWin{Kind: trophyPickemWin, Week: week, Owner: entrant.Owner, Value: pickemRecordText(record)})
+	}
+	return winners
 }
 
 // pickemWeekWins awards Perfect Week, Upset Hunter, and Contrarian for one
@@ -202,7 +236,7 @@ func pickemSeasonWins(in pickemTrophyInput) []trophyWin {
 // Contrarian: most correct picks against the league majority; an even split
 // has no minority. Ties share it.
 func pickemWeekWins(in pickemTrophyInput, week int) []trophyWin {
-	var out []trophyWin
+	out := pickemWeeklyWinners(in, week)
 	contested := in.Contested[week]
 	inWeek := func(p pickemGradedPick) bool { return p.Week == week }
 	for _, e := range in.Entrants {
@@ -308,12 +342,7 @@ func pickemTrophyInputFor(state PersistedState, allGames []GameInfo, weeks []int
 }
 
 // pickemTrophyWins is every pick'em trophy win across all settled weeks.
-func pickemTrophyWins(state PersistedState, allGames []GameInfo, now time.Time) []trophyWin {
-	weeks := pickemSettledWeeks(allGames, state.PickemMarkets)
-	if len(weeks) == 0 {
-		return nil
-	}
-	in := pickemTrophyInputFor(state, allGames, weeks, now)
+func pickemTrophyWins(in pickemTrophyInput, weeks []int) []trophyWin {
 	out := pickemSeasonWins(in)
 	for _, week := range weeks {
 		out = append(out, pickemWeekWins(in, week)...)
@@ -332,17 +361,15 @@ type PickemTrophy struct {
 	Awarded bool
 }
 
-// pickemSeasonHighlights returns Best Picker and Best Weekly Record for the
-// Pick'em season leaderboard, in that order. Co-leaders are joined in name
-// order.
+// pickemSeasonHighlights lists the Pick'em season trophies and their leaders.
 func (s *Service) pickemSeasonHighlights(state PersistedState, allGames []GameInfo, now time.Time) []PickemTrophy {
 	weeks := pickemSettledWeeks(allGames, state.PickemMarkets)
 	var wins []trophyWin
 	if len(weeks) > 0 {
 		wins = pickemSeasonWins(pickemTrophyInputFor(state, allGames, weeks, now))
 	}
-	out := make([]PickemTrophy, 0, 2)
-	for _, kind := range []string{trophyBestPicker, trophyBestWeek} {
+	out := make([]PickemTrophy, 0, 3)
+	for _, kind := range []string{trophyBestPicker, trophyBestWeek, trophyMostWeeklyWins} {
 		def := trophyDefFor(kind)
 		row := PickemTrophy{Label: def.Title, Names: "Not awarded yet", Value: "—", Rule: def.Rule}
 		var names []string

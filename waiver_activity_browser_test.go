@@ -13,8 +13,82 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 )
+
+func TestBrowserRosterDropRefreshesOpenPoolAndTeam(t *testing.T) {
+	if testing.Short() {
+		t.Skip("sim scenario: skipped under -short")
+	}
+	child, league := startWaiverActivityQALeague(t, teamTransferBrowserAppRoot(t))
+	manager, chrome := league.bots[0], chromePath(t)
+	watch := func(path string) context.Context {
+		t.Helper()
+		ctx := newBrowserContext(t, chrome)
+		if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+			_, err := page.AddScriptToEvaluateOnNewDocument(`(() => {
+				const repeat = window.setInterval.bind(window);
+				window.setInterval = (fn, ms, ...args) => ms === 4000 ? 0 : repeat(fn, ms, ...args);
+				window.rosterTest = {open: false, event: false, refreshed: false};
+				document.addEventListener("gosx:hub:event", ({detail}) => {
+					if (detail.hubName !== "scores-live") return;
+					if (detail.event === "__welcome") rosterTest.open = true;
+					if (detail.event === "roster:changed") rosterTest.event = true;
+				});
+				document.addEventListener("gosx:region:before", () => {
+					if (rosterTest.event) rosterTest.refreshed = true;
+				});
+			})()`).Do(ctx)
+			return err
+		})); err != nil {
+			t.Fatal(err)
+		}
+		signInBrowserSeat(t, ctx, child, manager, path, 1440, 900)
+		if err := chromedp.Run(ctx, chromedp.Poll("window.rosterTest.open", nil, chromedp.WithPollingTimeout(10*time.Second))); err != nil {
+			t.Fatalf("wait for roster connection on %s: %v", path, err)
+		}
+		return ctx
+	}
+
+	team := watch("/team")
+	player := waiverActivityQAReadBench(t, team)[0]
+	poolPath := "/players?avail=all&q=" + url.QueryEscape(player.Name)
+	pool := watch(poolPath)
+	if err := chromedp.Run(pool, chromedp.WaitVisible(`form[action*="player-drop"]`, chromedp.ByQuery)); err != nil {
+		t.Fatalf("the pool did not show %s on the roster before the move: %v", player.Name, err)
+	}
+	editingPool := watch(poolPath)
+	const confirmation = `.pool-row details.action-confirmation`
+	if err := chromedp.Run(editingPool, chromedp.Click(confirmation+" summary", chromedp.ByQuery)); err != nil {
+		t.Fatalf("open the roster move confirmation: %v", err)
+	}
+	actor := newBrowserContext(t, chrome)
+	signInBrowserSeat(t, actor, child, manager, "/players", 1440, 900)
+	waiverActivityQADrop(t, actor, child, player, true, 1440, 900)
+
+	const onWaivers = `document.querySelector(".pool-row")?.innerText.includes("ON WAIVERS")`
+	for _, view := range []struct {
+		name string
+		ctx  context.Context
+		want string
+	}{
+		{"Team Terminal", team, fmt.Sprintf("!document.getElementById(%q)", "bench-"+player.ID)},
+		{"player pool", pool, onWaivers},
+	} {
+		expression := "window.rosterTest.event && window.rosterTest.refreshed && " + view.want
+		if err := chromedp.Run(view.ctx, chromedp.Poll(expression, nil, chromedp.WithPollingTimeout(10*time.Second))); err != nil {
+			t.Errorf("%s did not refresh after dropping %s: %v", view.name, player.Name, err)
+		}
+	}
+	if err := chromedp.Run(editingPool,
+		chromedp.Poll(`rosterTest.event && rosterTest.refreshed && document.querySelector("#players-pool-region").dataset.gosxRegionState === "ready"`, nil, chromedp.WithPollingTimeout(10*time.Second)),
+		chromedp.Click(confirmation+"[open] summary", chromedp.ByQuery),
+		chromedp.Poll(onWaivers, nil, chromedp.WithPollingTimeout(10*time.Second)),
+	); err != nil {
+		t.Errorf("the player pool should apply the update after the confirmation closes: %v", err)
+	}
+}
 
 // waiverActivityQAScheduleCSV is a real, local open-stats schedule mirror.
 // The game is deliberately in the future relative to the controlled clock:

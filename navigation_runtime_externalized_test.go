@@ -8,22 +8,9 @@ import (
 	"testing"
 )
 
-// navigationScriptTagPattern matches the layout's navigation-runtime
-// <script> tag once it loads externally: an hashed "/gosx-nav/<hash>.js"
-// src, the framework's own "data-gosx-navigation" contract attribute
-// (styles.css and navigation_layout_test.go both key CSS/behavior off its
-// presence), and a CSP nonce.
-var navigationScriptTagPattern = regexp.MustCompile(`<script data-gosx-navigation="true" src="(/gosx-nav/[0-9a-f]+\.js)" nonce="[^"]+"></script>`)
+var navigationScriptTagPattern = regexp.MustCompile(`<script data-gosx-navigation="true" defer src="(/gosx/assets/runtime/navigation\.[0-9a-f]+\.js)" nonce="[^"]+"></script>`)
+var browserScriptTagPattern = regexp.MustCompile(`<script defer src="(/gridiron-browser/[0-9a-f]+\.js)" nonce="[^"]+"></script>`)
 
-// TestNavigationRuntimeIsExternalizedAndImmutable covers the wave-3
-// addendum "externalize the 88KB inline navigation runtime": GoSX's
-// App.EnableNavigation default inlines runtimehost.NavigationRuntime
-// (88,076 bytes) as literal <script> text on every single page render —
-// 71-93% of a typical page's transfer per the coordinator's measurement.
-// BuildApp instead supplies its own router.SetNavigationHead builder that
-// references a hashed, immutable, externally-served copy. See app_build.go's
-// router.SetNavigationHead call for the full mechanism (and why
-// App.EnableNavigation is not also called).
 func TestNavigationRuntimeIsExternalizedAndImmutable(t *testing.T) {
 	handler := buildHarnessApp(t, false)
 
@@ -68,7 +55,7 @@ func TestNavigationRuntimeIsExternalizedAndImmutable(t *testing.T) {
 	if got := scriptRecorder.Header().Get("Cache-Control"); got != "public, max-age=31536000, immutable" {
 		t.Errorf("GET %s Cache-Control = %q, want the immutable policy", scriptHref, got)
 	}
-	if got := scriptRecorder.Header().Get("Content-Type"); got != "text/javascript; charset=utf-8" {
+	if got := scriptRecorder.Header().Get("Content-Type"); got != "application/javascript; charset=utf-8" {
 		t.Errorf("GET %s Content-Type = %q, want text/javascript", scriptHref, got)
 	}
 	runtimeBody := scriptRecorder.Body.String()
@@ -77,5 +64,25 @@ func TestNavigationRuntimeIsExternalizedAndImmutable(t *testing.T) {
 	}
 	if !strings.Contains(runtimeBody, "gosxHost") {
 		t.Errorf("GET %s body does not look like the navigation runtime (no \"gosxHost\")", scriptHref)
+	}
+	compressed := httptest.NewRequest(http.MethodGet, scriptHref, nil)
+	compressed.Header.Set("Accept-Encoding", "br, gzip")
+	compressedResponse := httptest.NewRecorder()
+	handler.ServeHTTP(compressedResponse, compressed)
+	if got := compressedResponse.Header().Get("Content-Encoding"); got != "br" {
+		t.Errorf("navigation content encoding = %q, want br", got)
+	}
+
+	appScript := browserScriptTagPattern.FindStringSubmatch(body)
+	if appScript == nil {
+		t.Fatal("GET /login: no deferred, nonced browser helpers")
+	}
+	appScriptResponse := httptest.NewRecorder()
+	handler.ServeHTTP(appScriptResponse, httptest.NewRequest(http.MethodGet, appScript[1], nil))
+	if appScriptResponse.Code != http.StatusOK || !strings.Contains(appScriptResponse.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("browser script response = %d, cache-control %q", appScriptResponse.Code, appScriptResponse.Header().Get("Cache-Control"))
+	}
+	if strings.Contains(body, "finishRefresh()") || !strings.Contains(appScriptResponse.Body.String(), "finishRefresh()") {
+		t.Error("scroll helper should live in the cached asset")
 	}
 }

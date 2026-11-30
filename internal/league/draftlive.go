@@ -27,7 +27,7 @@ func (s *Service) viewerReadOnly(r *http.Request, state PersistedState) map[stri
 	hasSeat := ok && member.TeamID != ""
 	teamID, teamName := "", ""
 	if hasSeat {
-		team := s.teamByID(member.TeamID)
+		team := s.teamView(state, member.TeamID)
 		teamID, teamName = team.ID, team.Name
 	}
 	name := strings.TrimSpace(user.Name)

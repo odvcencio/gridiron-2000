@@ -433,6 +433,23 @@ func (s *Service) rosterGeneration() int64 {
 	return s.store.RosterGeneration()
 }
 
+// RosterCommitVersion is the version used to repair a stale roster view
+// when its live connection opens.
+func (s *Service) RosterCommitVersion() int64 {
+	s.store.mu.RLock()
+	defer s.store.mu.RUnlock()
+	return s.store.rosterCommitVersion
+}
+
+// SetRosterCommitSink installs a non-blocking listener for successful
+// roster writes. The listener runs under the store lock and must not call
+// back into the service.
+func (s *Service) SetRosterCommitSink(sink func(int64)) {
+	s.store.mu.Lock()
+	defer s.store.mu.Unlock()
+	s.store.rosterCommitSink = sink
+}
+
 func (p scheduleProvider) weekState(week int, matchups []LeagueMatchup, now time.Time) (state, status, clock, slate string) {
 	allFinal := len(matchups) > 0
 	for _, matchup := range matchups {

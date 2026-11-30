@@ -1,16 +1,19 @@
 package main
 
-// Team's live fragment contains native editing controls. Hold a background
-// replacement until the manager finishes with them; a DOM replacement cannot
-// restore an open native select. Read-only disclosures and the document
-// viewport survive ordinary refreshes, keyed to the same team and week.
+// Hold roster fragment updates while editing controls are in use. Team
+// disclosures and scroll position survive refreshes for the same team and week.
 const teamTerminalScript = `(function(){
   var pending = new Map(), snapshots = new WeakMap(), drafts = new WeakSet();
+  var rosterRegions = ".team-lineup-sync, #players-pool-region, #waivers[data-gosx-region]";
   var pointer = null;
   function isTeam(target){
     return target && target.classList && target.classList.contains("team-lineup-sync");
   }
+  function isRosterRegion(target){
+    return target && target.matches && target.matches(rosterRegions);
+  }
   function context(target){
+    if (!isTeam(target)) { return target.getAttribute("data-gosx-region-url"); }
     var root = target.querySelector(".team-lineup-region");
     return root && root.getAttribute("data-gosx-transfer-context");
   }
@@ -26,7 +29,7 @@ const teamTerminalScript = `(function(){
     if (!dom || typeof dom.replace !== "function" || dom.replace.gridironTeam) { return; }
     var replace = dom.replace;
     dom.replace = function(target, html){
-      if (isTeam(target) && target.isConnected && editing(target)) {
+      if (isRosterRegion(target) && target.isConnected && editing(target)) {
         pending.set(target, {html: html, context: context(target)});
         return true;
       }
@@ -44,7 +47,7 @@ const teamTerminalScript = `(function(){
     });
   }
   document.addEventListener("gosx:region:before", function(event){
-    if (isTeam(event.detail && event.detail.element)) { install(); }
+    if (isRosterRegion(event.detail && event.detail.element)) { install(); }
   });
   document.addEventListener("pointerdown", function(event){ pointer = event.target; }, true);
   document.addEventListener("pointerup", function(){ pointer = null; flush(); }, true);
@@ -53,11 +56,11 @@ const teamTerminalScript = `(function(){
   document.addEventListener("toggle", flush, true);
   document.addEventListener("change", function(event){
     var form = event.target && event.target.closest && event.target.closest("form");
-    if (form && form.closest(".team-lineup-sync") && !form.closest("details")) { drafts.add(form); }
+    if (form && form.closest(rosterRegions) && !form.closest("details")) { drafts.add(form); }
   });
   document.addEventListener("submit", function(event){
     var form = event.target;
-    var region = form && form.closest && form.closest(".team-lineup-sync");
+    var region = form && form.closest && form.closest(rosterRegions);
     if (region) { drafts.delete(form); pending.delete(region); }
   }, true);
   document.addEventListener("reset", function(event){
@@ -66,7 +69,7 @@ const teamTerminalScript = `(function(){
   });
   document.addEventListener("gosx:runtime:content:before", function(event){
     var target = event.detail && event.detail.target;
-    if (target && !isTeam(target) && target.querySelector && target.querySelector(".team-lineup-sync")) { pending.clear(); }
+    if (target && !isRosterRegion(target) && target.querySelector && target.querySelector(rosterRegions)) { pending.clear(); }
     if (!isTeam(target) || !target.isConnected) { return; }
     var open = new Map();
     target.querySelectorAll("details[data-team-disclosure]").forEach(function(details){
@@ -75,7 +78,7 @@ const teamTerminalScript = `(function(){
     var active = document.activeElement;
     var focus = active && target.contains(active) && active.matches("summary")
       ? active.parentElement.getAttribute("data-team-disclosure") : null;
-    snapshots.set(target, {context: context(target), open: open, focus: focus, x: window.scrollX, y: window.scrollY});
+    snapshots.set(target, {context: context(target), open: open, focus: focus});
   });
   function restore(event){
     var target = event.detail && event.detail.target;
@@ -88,7 +91,6 @@ const teamTerminalScript = `(function(){
       if (snapshot.open.has(key)) { details.open = snapshot.open.get(key); }
       if (snapshot.focus && key === snapshot.focus) { details.querySelector("summary").focus({preventScroll: true}); }
     });
-    window.scrollTo({left: snapshot.x, top: snapshot.y, behavior: "instant"});
   }
   document.addEventListener("gosx:runtime:content:after", restore);
   document.addEventListener("gosx:runtime:content:error", restore);

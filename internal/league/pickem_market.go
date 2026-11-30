@@ -61,10 +61,23 @@ func pickemMarketLock(game GameInfo, weekLock time.Time) time.Time {
 func marketFromGame(game GameInfo, lockAt time.Time) PickemMarket {
 	return PickemMarket{
 		Week: game.Week, Kickoff: game.Kickoff, Away: game.Away, Home: game.Home, LockAt: lockAt,
-		LineTenths: game.SpreadLineTenths, LinePresent: game.SpreadLinePresent,
+		LineTenths: pickemContestLine(game.SpreadLineTenths, game.SpreadLinePresent, false), LinePresent: game.SpreadLinePresent,
 		ObservedAt: game.SourceObservedAt.UTC(), SourceUpdatedAt: game.SourceUpdatedAt.UTC(),
 		SourceURL: game.SourceURL, SourceProvenance: game.SourceProvenance,
 	}
+}
+
+// Round to the half-point inside the same scoring interval. For whole
+// numbers this gives the underdog the extra half-point. At pick'em (zero),
+// the away team gets +0.5. Lines already frozen keep their original terms.
+func pickemContestLine(line int, present, frozen bool) int {
+	if !present || frozen {
+		return line
+	}
+	if line < 0 {
+		return line/10*10 - 5
+	}
+	return line/10*10 + 5
 }
 
 func marketObservationEligible(game GameInfo, at time.Time) bool {
@@ -100,8 +113,10 @@ func (s *Store) ReconcilePickemMarkets(now time.Time, games []GameInfo, eastern 
 		incomingEligibleNow := marketObservationEligible(game, now)
 		if now.Before(lockAt) {
 			if incomingEligibleNow && (!exists || current.ObservedAt.IsZero() || !game.SourceObservedAt.Before(current.ObservedAt)) {
-				s.state.PickemMarkets[game.ID] = marketFromGame(game, lockAt)
-				changed = true
+				if incoming := marketFromGame(game, lockAt); incoming != current {
+					s.state.PickemMarkets[game.ID] = incoming
+					changed = true
+				}
 			}
 			continue
 		}
@@ -113,6 +128,7 @@ func (s *Store) ReconcilePickemMarkets(now time.Time, games []GameInfo, eastern 
 			haveCandidate = true
 		}
 		if haveCandidate {
+			candidate.LineTenths = pickemContestLine(candidate.LineTenths, candidate.LinePresent, candidate.Frozen)
 			candidate.LockAt = lockAt
 			candidate.Frozen = true
 			candidate.FrozenAt = now.UTC()

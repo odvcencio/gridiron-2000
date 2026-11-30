@@ -547,13 +547,13 @@ func Page() Node {
 				data-gosx-region-url={data.lineup_fragment_url}
 				data-gosx-region-interval={data.lineup_fragment_interval}
 				data-gosx-region-signal="$team.lineup.refresh"
-				data-gosx-region-on="scores:changed"
+				data-gosx-region-on="scores:changed roster:changed"
 				aria-label="Authoritative team lineup"
 			>
 				<TeamLineupRegion></TeamLineupRegion>
 			</div>
 			<p class="scoring-note lineup-sync-note" role="status" aria-live="polite">
-				Lineup state refreshes automatically within 4 seconds after a manager saves.
+				Lineup changes appear automatically.
 				If a refresh fails, use
 				<button type="button" class="board-button" data-gosx-set="$team.lineup.refresh" data-gosx-set-value="manual">Refresh lineup now</button>.
 			</p>

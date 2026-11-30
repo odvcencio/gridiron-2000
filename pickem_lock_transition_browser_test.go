@@ -394,10 +394,27 @@ func TestBrowserPickemLockTransitionAndFinalOutcomes(t *testing.T) {
 			assertPickemLockQARowContains(t, ctx, "g-loss", "KC +3.5", "DEN -3.5", "FROZEN LINE")
 			assertPickemLockQARowContains(t, ctx, "g-win", "20-27", "WIN · MIA COVERED")
 			assertPickemLockQARowContains(t, ctx, "g-loss", "24-20", "LOSS · KC COVERED")
-			assertPickemLockQARowContains(t, ctx, "g-push", "17-17", "LOSS")
+			assertPickemLockQARowContains(t, ctx, "g-push", "17-17", "NYJ +0.5", "NE -0.5", "LOSS · NYJ COVERED")
 			assertPickemLockQARowContains(t, ctx, "g-void", "17-20", "NO PICK · MARKET VOID")
 			assertPickemLockQARowContains(t, ctx, "g-missed", "24-20", "MISSED LOSS")
 			assertPickemLockQAOverflow(t, ctx, viewport, "final-outcomes")
+			const award = `.pickem-trophies .pickem-trophy:last-child[data-awarded="true"]`
+			var awardText string
+			if err := chromedp.Run(ctx, chromedp.Text(award, &awardText, chromedp.ByQuery)); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(awardText, "MOST WEEKLY PICK’EM WINS") || !strings.Contains(awardText, "1 week won") {
+				t.Fatalf("season highlights missing the weekly wins award: %q", awardText)
+			}
+			if dir := os.Getenv("GRIDIRON_PICKEM_UX_PROOF"); dir != "" {
+				var image []byte
+				if err := chromedp.Run(ctx, chromedp.ScrollIntoView(award, chromedp.ByQuery), chromedp.CaptureScreenshot(&image)); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "weekly-wins-"+viewport.name+".png"), image, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
 		})
 	}
 }

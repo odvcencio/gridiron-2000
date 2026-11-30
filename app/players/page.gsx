@@ -218,6 +218,7 @@ func Page() Node {
 			data-gosx-region-url={data.pool_fragment_url}
 			data-gosx-region-interval={data.pool_fragment_interval}
 			data-gosx-region-signal="$players.state.refresh"
+			data-gosx-region-on="roster:changed"
 			aria-label="Authoritative player pool"
 		>
 		<PlayerPoolRegion></PlayerPoolRegion>
@@ -228,12 +229,13 @@ func Page() Node {
 			data-gosx-region-url={data.waiver_fragment_url}
 			data-gosx-region-interval={data.waiver_fragment_interval}
 			data-gosx-region-signal="$players.state.refresh"
+			data-gosx-region-on="roster:changed"
 			aria-label="Authoritative waiver desk"
 		>
 		<WaiverDeskRegion></WaiverDeskRegion>
 		</div>
 		<p class="scoring-note lineup-sync-note" role="status" aria-live="polite">
-			Player pool and waiver state refresh automatically within 4 seconds after a manager change.
+			Roster and waiver updates appear automatically.
 			If a refresh fails, use
 			<button type="button" class="board-button" data-gosx-set="$players.state.refresh" data-gosx-set-value="manual">Refresh player and waiver state now</button>.
 		</p>

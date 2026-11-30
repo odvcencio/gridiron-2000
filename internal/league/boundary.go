@@ -31,8 +31,11 @@ import (
 // trade deadline, the drop and game-week waiver clear windows, and the
 // Preseason Blitz slate locks.
 func (s *Service) boundaryDigest(now time.Time, blitzGames []BlitzGame) string {
+	return s.boundaryDigestForState(s.store.Snapshot(), now, blitzGames)
+}
+
+func (s *Service) boundaryDigestForState(state PersistedState, now time.Time, blitzGames []BlitzGame) string {
 	parts := make([]string, 0, 6)
-	state := s.store.Snapshot()
 	games := s.schedule()
 
 	// Kickoff gates Pick'em picks (pickem.go), lineup edits (lineup.go),
@@ -119,7 +122,11 @@ func waiverGameWeekBoundaryDigest(cfg Config, games []GameInfo, now time.Time) s
 // combo's own Drops entry) can now move the count.
 func waiverClearBoundaryDigest(state PersistedState, cfg Config, games []GameInfo, now time.Time) string {
 	owner := rosterOwner(currentRosters(state))
-	droppedPlayers := make(map[string]struct{})
+	type playerDrop struct {
+		at     time.Time
+		origin string
+	}
+	droppedPlayers := make(map[string]playerDrop)
 	for _, txn := range state.Transactions {
 		if !isFreeAgencyDrop(txn) {
 			continue
@@ -128,19 +135,17 @@ func waiverClearBoundaryDigest(state PersistedState, cfg Config, games []GameInf
 			if drop.PlayerID == "" || owner[drop.PlayerID] != "" {
 				continue
 			}
-			droppedPlayers[drop.PlayerID] = struct{}{}
+			if previous, found := droppedPlayers[drop.PlayerID]; !found || txn.At.After(previous.at) {
+				droppedPlayers[drop.PlayerID] = playerDrop{at: txn.At, origin: txn.Type}
+			}
 		}
 	}
 
 	crossed := 0
-	for playerID := range droppedPlayers {
-		droppedAt, origin, ok := lastDropInstant(state, playerID)
-		if !ok {
-			continue
-		}
-		clears := clearsAt(cfg, droppedAt)
-		if origin == "auto-drop" {
-			clears = deferredClearsAt(cfg, games, droppedAt)
+	for _, drop := range droppedPlayers {
+		clears := clearsAt(cfg, drop.at)
+		if drop.origin == "auto-drop" {
+			clears = deferredClearsAt(cfg, games, drop.at)
 		}
 		if !now.Before(clears) {
 			crossed++

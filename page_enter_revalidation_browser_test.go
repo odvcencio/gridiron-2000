@@ -186,3 +186,33 @@ func TestBrowserMainOpacityNeverDropsOnRevalidationSwap(t *testing.T) {
 		t.Errorf("main's computed opacity dropped to %v across 3 revalidation swaps, want it to never move off 1 after first paint", minOpacity)
 	}
 }
+
+func TestBrowserBackgroundRegionKeepsVisibleRowInPlace(t *testing.T) {
+	child, league, ctx := startSeatedBrowserChild(t)
+	for _, width := range []int64{390, 1440} {
+		signInBrowserSeat(t, ctx, child, league.bots[0], "/activity", width, 844)
+		var result struct {
+			Before float64
+			After  float64
+			Scroll float64
+		}
+		if err := chromedp.Run(ctx, chromedp.Poll(
+			`Boolean(window.__gosx?.host?.dom?.replace)`, nil, chromedp.WithPollingTimeout(10*time.Second),
+		), chromedp.Evaluate(`(() => {
+			const region = document.querySelector("#activity-feed-region");
+			const html = height => '<div style="height:'+height+'px"></div>' +
+				'<div id="scroll-test-row" style="height:500px">Visible row</div><div style="height:900px"></div>';
+			window.__gosx.host.dom.replace(region, html(500));
+			const top = () => document.querySelector("#scroll-test-row").getBoundingClientRect().top;
+			window.scrollTo({top: window.scrollY + top() - 120, behavior:"instant"});
+			const before = top();
+			window.__gosx.host.dom.replace(region, html(220));
+			return {before, after: top(), scroll: window.scrollY};
+		})()`, &result)); err != nil {
+			t.Fatal(err)
+		}
+		if result.Scroll < 100 || result.After < result.Before-1 || result.After > result.Before+1 {
+			t.Fatalf("width %d: background refresh moved the reading position: %+v", width, result)
+		}
+	}
+}

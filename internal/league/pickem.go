@@ -115,12 +115,16 @@ func (s *Service) ScheduleSourceForLive() ScheduleSource {
 // The NFL calendar remains the fallback before a league schedule exists
 // and lets Pick'em continue after the fantasy league's season ends.
 func (s *Service) pickemWeek(games []GameInfo, now time.Time) int {
+	return pickemWeekForSchedule(games, now, s.store.Snapshot().Schedule)
+}
+
+func pickemWeekForSchedule(games []GameInfo, now time.Time, schedule *SeasonSchedule) int {
 	weeks := pickemWeeks(games)
 	if len(weeks) == 0 {
-		return s.seasonStartWeek()
+		return seasonStartWeekForSchedule(schedule)
 	}
 	calendarWeek := pickemWeekAt(games, now)
-	if schedule := s.store.Snapshot().Schedule; schedule != nil {
+	if schedule != nil {
 		current := currentScheduleWeek(*schedule)
 		if weekIsFinalInSchedule(schedule, current) {
 			// Pick'em continues beyond the fantasy league's last matchup.
@@ -727,8 +731,9 @@ func pickemSpreadView(game GameInfo, market PickemMarket, location *time.Locatio
 		homeTeam = game.Home
 	}
 	if market.LinePresent && !market.Void {
-		away = spreadTeamDisplay(awayTeam, market.LineTenths)
-		home = spreadTeamDisplay(homeTeam, -market.LineTenths)
+		line := pickemContestLine(market.LineTenths, market.LinePresent, market.Frozen)
+		away = spreadTeamDisplay(awayTeam, line)
+		home = spreadTeamDisplay(homeTeam, -line)
 	} else {
 		away, home = awayTeam+" —", homeTeam+" —"
 	}
@@ -843,7 +848,7 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 	allGames := s.pickemSchedule()
 	state := s.store.Snapshot()
 	viewerKey, _ := s.pickemViewerKeyForState(r, state)
-	currentWeek := s.pickemWeek(allGames, now)
+	currentWeek := pickemWeekForSchedule(allGames, now, state.Schedule)
 	weeks := pickemWeeks(allGames)
 	// Item 12 (2026-08-31 post-wave audit): weeks is otherwise the raw NFL
 	// schedule mirror's own week list (up to 18 weeks), regardless of how
@@ -1045,7 +1050,7 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 	weekRecord := tallyPicks(weekGames, state.PickemMarkets, viewerPicks, viewerEnteredAt, now)
 	streak := pickemStreak(allGames, state.PickemMarkets, viewerPicks, viewerEnteredAt, now)
 	notEntered := pickemNotEnteredNames(state)
-	viewer := s.Viewer(r)
+	viewer := s.viewerForSnapshot(r, state)
 	liveScoreNote := "Live ATS standings are provisional. Records settle when games are final."
 	if !hasLiveStatus || !liveStatus.Enabled {
 		liveScoreNote = "Live scores unavailable. Reload Pick'em for the latest saved scores."
@@ -1109,7 +1114,7 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 		"has_not_entered":        len(notEntered) > 0,
 		"week_leaderboard":       weekLeaderboard,
 		"week_leaderboard_empty": len(weekLeaderboard) == 0,
-		"league":                 s.leagueMapForViewer(r),
+		"league":                 s.leagueMapForSnapshot(r, state),
 	}
 }
 

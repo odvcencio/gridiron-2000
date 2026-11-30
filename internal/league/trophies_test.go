@@ -337,25 +337,43 @@ func TestTrophyManagerHrefIsDeepLinkWithoutEmail(t *testing.T) {
 	}
 }
 
-func TestPickemSeasonHighlightsAlwaysTwoRowsAndJoinTies(t *testing.T) {
+func TestPickemSeasonHighlightsIncludeMostWeeklyWinsAndJoinTies(t *testing.T) {
 	svc, state, _ := weeklyAwardsFixture(t)
 	now := svc.clock()
 	games := svc.pickemSchedule()
 	rows := svc.pickemSeasonHighlights(state, games, now)
-	if len(rows) != 2 || rows[0].Label != "Best Picker" || rows[1].Label != "Best Weekly Record" || !rows[0].Awarded || rows[0].Names != "One" || rows[0].Value != "2-0" {
+	if len(rows) != 3 || rows[0].Label != "Best Picker" || rows[1].Label != "Best Weekly Record" || !rows[0].Awarded || rows[0].Names != "One" || rows[0].Value != "2-0" {
 		t.Fatalf("highlights = %+v", rows)
+	}
+	if !rows[2].Awarded || rows[2].Names != "One" || rows[2].Value != "1 week won" {
+		t.Fatalf("most weekly wins = %+v", rows[2])
 	}
 	// Two entrants who both go 2-0 share the row, in name order.
 	state.Pickems["two@example.com"] = map[string]string{"pick-1": "A", "pick-2": "C"}
 	rows = svc.pickemSeasonHighlights(state, games, now)
-	if rows[0].Names != "One · Two" || rows[1].Names != "One · Two" {
+	if rows[0].Names != "One · Two" || rows[1].Names != "One · Two" || rows[2].Names != "One · Two" {
 		t.Fatalf("tied highlights = %+v", rows)
 	}
-	// No settled week: two placeholder rows, never an empty slice.
+	// An unsettled season still shows each award.
 	state.PickemMarkets = map[string]PickemMarket{}
 	open := []GameInfo{{ID: "x", Week: 1, Kickoff: now.Add(time.Hour), Away: "A", Home: "B"}}
 	rows = svc.pickemSeasonHighlights(state, open, now)
-	if len(rows) != 2 || rows[0].Awarded || rows[1].Awarded || rows[0].Names != "Not awarded yet" {
+	if len(rows) != 3 || rows[0].Awarded || rows[1].Awarded || rows[2].Awarded || rows[0].Names != "Not awarded yet" {
 		t.Fatalf("placeholder highlights = %+v", rows)
+	}
+}
+
+func TestPickemMostWeeklyWinsCountsSharedFirstsAcrossSettledWeeks(t *testing.T) {
+	in := pickemTrophyInput{
+		Contested: map[int]int{1: 4, 2: 3, 3: 5},
+		Entrants: []pickemEntrantPicks{
+			{Owner: "one", Picks: append(picks(1, true, true, false, false), picks(2, true, false, false)...)},
+			{Owner: "two", Picks: append(picks(1, true, true), picks(2, true)...)},
+			{Owner: "three", Picks: append(picks(3, true, true, true, true, true), picks(4, true)...)},
+		},
+	}
+	winners := winsByKind(pickemSeasonWins(in))[trophyMostWeeklyWins]
+	if len(winners) != 2 || winners[0] != "one" || winners[1] != "two" {
+		t.Fatalf("most weeks won = %v, want one and two with two shared weeks each", winners)
 	}
 }

@@ -1103,13 +1103,26 @@ func (s *Service) notifyReady() bool {
 // disk, and a deadline is crossed by the clock rather than by a write. See
 // boundaryDigest for that last one.
 func (s *Service) StateFingerprint(poolVersion int64) string {
+	return s.stateFingerprint(poolVersion, true)
+}
+
+// PageFingerprint tracks state and deadlines for document refreshes. Live
+// scores and draft attendance are delivered by their own subscriptions.
+func (s *Service) PageFingerprint(poolVersion int64) string {
+	return s.stateFingerprint(poolVersion, false)
+}
+
+func (s *Service) stateFingerprint(poolVersion int64, includeLive bool) string {
 	now := s.clock()
 	state := s.store.Snapshot()
 	encoded, err := json.Marshal(state)
 	if err != nil {
 		encoded = []byte(err.Error())
 	}
-	suffix := fmt.Sprintf("|pool:%d|presence:%s", poolVersion, s.presenceDigest(state, now))
+	suffix := fmt.Sprintf("|pool:%d", poolVersion)
+	if includeLive {
+		suffix += "|presence:" + s.presenceDigest(state, now)
+	}
 	// Preseason Blitz live scores are never persisted in league state
 	// (design spec section 4.4): a poll must not rewrite the state file and
 	// churn every other fingerprint reader. Appending the source's own
@@ -1133,14 +1146,14 @@ func (s *Service) StateFingerprint(poolVersion int64) string {
 	}
 	// Live box-score rows are never persisted either (A2); the poller
 	// version is the only thing that tells a page a score moved.
-	if liveVersionSource != nil {
+	if includeLive && liveVersionSource != nil {
 		suffix += fmt.Sprintf("|live:%d", liveVersionSource())
 	}
 	// Every clock-driven boundary the UI renders: kickoffs, the draft
 	// start, the trade deadline, and the Blitz slate locks. A version
 	// counter cannot carry these — nothing fetches or writes at the
 	// instant a deadline passes.
-	suffix += fmt.Sprintf("|bounds:%s", s.boundaryDigest(now, blitzGames))
+	suffix += "|bounds:" + s.boundaryDigestForState(state, now, blitzGames)
 	// Avatar files live on disk, outside PersistedState, so a plain
 	// json.Marshal(state) above never changes when one is uploaded or
 	// reset; the digest is what lets an open page's poll notice (design
@@ -2026,6 +2039,10 @@ func (s *Service) claimFantasySeat(email, name, teamName, motif string) (Team, e
 }
 
 func (s *Service) Viewer(r *http.Request) map[string]any {
+	return s.viewerForSnapshot(r, s.store.Snapshot())
+}
+
+func (s *Service) viewerForSnapshot(r *http.Request, state PersistedState) map[string]any {
 	user, signedIn := s.CurrentUser(r)
 	if !signedIn {
 		team := s.Teams()[0]
@@ -2045,22 +2062,24 @@ func (s *Service) Viewer(r *http.Request) map[string]any {
 			"active_awards":       []WeeklyAwardView{},
 		}
 	}
-	member, memberExists := s.store.MemberByEmail(user.Email)
-	state := s.store.Snapshot()
+	member, memberExists := state.Members[user.Email]
 	_, pendingCoInvite := state.CoInvites[user.Email]
 	hasSeat := member.TeamID != ""
 	seatClaimEligible := memberExists && !hasSeat && !pendingCoInvite
 	teamID, teamName := "", ""
 	if hasSeat {
-		team := s.teamByID(member.TeamID)
+		team := s.teamView(state, member.TeamID)
 		teamID, teamName = team.ID, team.Name
 	}
 	name := strings.TrimSpace(user.Name)
 	if name == "" {
 		name = strings.Split(user.Email, "@")[0]
 	}
-	currentWeek := s.pickemWeek(s.schedule(), s.clock())
-	activeAwards := s.activeWeeklyAwards(state, member, user.Email, currentWeek)
+	var activeAwards []WeeklyAwardView
+	if state.Schedule != nil {
+		currentWeek := pickemWeekForSchedule(s.schedule(), s.clock(), state.Schedule)
+		activeAwards = s.activeWeeklyAwards(state, member, user.Email, currentWeek)
+	}
 	return map[string]any{
 		"signed_in":           true,
 		"demo":                false,
@@ -2093,7 +2112,7 @@ func (s *Service) DashboardData(ctx context.Context, r *http.Request) map[string
 	// StartPickemMarketSync's ticker (pickemMarketTick) keeps both current
 	// instead, at most pickemMarketSyncPeriod stale.
 	state := s.store.Snapshot()
-	viewer := s.Viewer(r)
+	viewer := s.viewerForSnapshot(r, state)
 	hasSeat, _ := viewer["has_seat"].(bool)
 	featured := s.matchupMaps(state, live.Matchups[:min(2, len(live.Matchups))])
 	announcements := s.announcementListMaps(5)
@@ -2133,7 +2152,7 @@ func (s *Service) DashboardData(ctx context.Context, r *http.Request) map[string
 		"season":              strconv.Itoa(s.cfg.Season),
 		"league_mode":         s.cfg.ModeLabel,
 		"season_start_week":   s.seasonStartWeek(),
-		"league":              s.leagueMapForViewer(r),
+		"league":              s.leagueMapForSnapshot(r, state),
 		"announcements":       announcements,
 		"announcements_empty": len(announcements) == 0,
 	}
@@ -2469,13 +2488,11 @@ func (s *Service) TeamDataReadOnly(r *http.Request) map[string]any {
 
 func (s *Service) teamData(r *http.Request, readOnly bool) map[string]any {
 	var viewer map[string]any
-	var state PersistedState
+	state := s.store.Snapshot()
 	if readOnly {
-		state = s.store.Snapshot()
 		viewer = s.viewerReadOnly(r, state)
 	} else {
-		viewer = s.Viewer(r)
-		state = s.store.Snapshot()
+		viewer = s.viewerForSnapshot(r, state)
 	}
 	teamID, _ := viewer["team_id"].(string)
 	lineupTarget := s.lineupViewTargetForRequest(r, state, teamID)
@@ -2496,7 +2513,7 @@ func (s *Service) teamData(r *http.Request, readOnly bool) map[string]any {
 			"predraft_board_count":          0,
 			"predraft_ready":                false,
 			"team_name_is_seed_placeholder": false,
-			"league":                        s.leagueMapForViewer(r),
+			"league":                        s.leagueMapForSnapshot(r, state),
 			"league_mode":                   s.cfg.ModeLabel,
 			"fantasy_card":                  s.fantasyCardData(state, viewer),
 			"identity_available":            identityAvailable,
@@ -2824,7 +2841,7 @@ func (s *Service) teamData(r *http.Request, readOnly bool) map[string]any {
 		"scouting_empty":     len(radar) == 0,
 		"is_commissioner":    s.IsCommissioner(r),
 		"league_mode":        s.cfg.ModeLabel,
-		"league":             s.leagueMapForViewer(r),
+		"league":             s.leagueMapForSnapshot(r, state),
 		"badge_tone_hex":     badgeToneHex,
 		"has_badge_claim":    hasBadgeClaim,
 		"badge_grid":         badgeGrid,
@@ -4067,9 +4084,10 @@ func formatClockInstant(t time.Time) string {
 // state of their own (privacy, terms): just the viewer badge and the
 // league identity block the shared layout needs on every route.
 func (s *Service) StaticPageData(r *http.Request) map[string]any {
+	state := s.store.Snapshot()
 	return map[string]any{
-		"viewer": s.Viewer(r),
-		"league": s.leagueMapForViewer(r),
+		"viewer": s.viewerForSnapshot(r, state),
+		"league": s.leagueMapForSnapshot(r, state),
 	}
 }
 
@@ -4972,10 +4990,14 @@ func (s *Service) heroKicker() string {
 // showed "League play begins NFL week 1 · January 8" for a season that was
 // never actually scheduled.
 func (s *Service) seasonOpenLine() string {
-	if !DraftDatePublished(s.clock(), s.cfg.SeasonStartAt) {
+	return s.seasonOpenLineForSchedule(s.store.Snapshot().Schedule, s.clock())
+}
+
+func (s *Service) seasonOpenLineForSchedule(schedule *SeasonSchedule, now time.Time) string {
+	if !DraftDatePublished(now, s.cfg.SeasonStartAt) {
 		return "League play begins when the commissioner publishes the season start."
 	}
-	return fmt.Sprintf("League play begins NFL week %d · %s.", s.seasonStartWeek(), s.cfg.SeasonStartAt.Format("January 2"))
+	return fmt.Sprintf("League play begins NFL week %d · %s.", seasonStartWeekForSchedule(schedule), s.cfg.SeasonStartAt.Format("January 2"))
 }
 
 // scoringNote renders the scoring page's format footnote from
@@ -5049,10 +5071,19 @@ func (s *Service) scoringFormatSummary() string {
 // landing page's wordmark and kicker, and every derived copy fragment
 // read from config instead of a hardcoded literal.
 func (s *Service) leagueMap() map[string]any {
+	return s.leagueMapForSnapshot(nil, s.store.Snapshot())
+}
+
+func (s *Service) leagueMapForViewer(r *http.Request) map[string]any {
+	return s.leagueMapForSnapshot(r, s.store.Snapshot())
+}
+
+func (s *Service) leagueMapForSnapshot(r *http.Request, state PersistedState) map[string]any {
+	now := s.clock()
 	footerLabel := "PRESEASON MATCHUPS"
 	footerLive := false
 	if s.feed != nil {
-		state := s.feed.Snapshot(context.Background(), s.clock()).State
+		state := s.feed.Snapshot(context.Background(), now).State
 		footerLive = state == MatchupStateInProgress
 		switch state {
 		case MatchupStateScheduled:
@@ -5065,12 +5096,7 @@ func (s *Service) leagueMap() map[string]any {
 			footerLabel = "MATCHUP STATUS LIMITED"
 		}
 	}
-	// snapshot/now are captured once and reused by both fantasy_seats_open
-	// and attention below, rather than each calling s.store.Snapshot() (or
-	// s.clock()) a second time — leagueMap runs on every route's layout
-	// render (gap-audit item 6), so one extra read is worth avoiding.
-	snapshot := s.store.Snapshot()
-	now := s.clock()
+
 	return map[string]any{
 		"name":                 s.cfg.Name,
 		"short_code":           s.cfg.ShortCode,
@@ -5085,7 +5111,7 @@ func (s *Service) leagueMap() map[string]any {
 		"seat_count":           len(s.Teams()),
 		"seat_count_word":      countWord(len(s.Teams())),
 		"seat_numbers":         seatNumbers(len(s.Teams())),
-		"season_open_line":     s.seasonOpenLine(),
+		"season_open_line":     s.seasonOpenLineForSchedule(state.Schedule, now),
 		"matchup_footer_label": footerLabel,
 		"matchup_footer_live":  footerLive,
 		// fantasy_seats_open (registration wave, build item 3): whether any
@@ -5093,89 +5119,37 @@ func (s *Service) leagueMap() map[string]any {
 		// this, alongside the viewer's own has_seat, to show the /join link
 		// only "while seats remain" (the build directive's own phrase),
 		// without every page's own data function computing it separately.
-		"fantasy_seats_open": claimedSeatCount(snapshot.Members) < len(s.Teams()),
+		"fantasy_seats_open": claimedSeatCount(state.Members) < len(s.Teams()),
 		// latest_announcement carries the shared layout's dismiss-free
 		// banner data (league-announcements spec). It lives here, not in a
 		// separate data key, because leagueMap is the one map every page's
 		// data function already includes — see the doc comment above — so
 		// the layout's banner needs no per-page wiring to reach it.
-		"latest_announcement": s.latestAnnouncementBanner(),
-		// attention (gap-audit item 6): the same "leagueMap is the one map
-		// every page's data function already includes" property lets the
-		// shared layout show one small "urgent" chip everywhere, not just
-		// on the home Action Center. It is deliberately league-wide, not
-		// per-viewer — leagueMap takes no *http.Request and 19 call sites
-		// across 10 other files build the "league" key from it, so adding a
-		// request parameter here would ripple far outside this file. A
-		// per-viewer projection (the exact list an individual manager's
-		// home Action Center shows) belongs behind a request-aware method
-		// such as ActionCenterData; attentionMap instead surfaces the
-		// state-level facts most likely to matter to any seated viewer
-		// (an accepted trade awaiting review, this week's still-open
-		// pick'em games), so it never disagrees with what triggers those
-		// SAME home Action Center tasks, just without per-viewer framing.
-		"attention": s.attentionMap(snapshot, now),
+		"latest_announcement": s.latestAnnouncementBannerForState(state, now),
+		"attention":           s.layoutAttention(r, state, now),
 		// draft_complete (wave 7, item 6): the same "leagueMap is the one
 		// map every page's data function already includes" property attention
 		// (above) already relies on lets the shared layout's nav show a
 		// "Draft results" destination only once the draft has actually
 		// finished, with no per-page wiring — app/layout.gsx's own
 		// PrimaryNavigation reads it as props.DraftComplete.
-		"draft_complete": draftComplete(snapshot),
+		"draft_complete": draftComplete(state),
 	}
 }
 
-// leagueMapForViewer is leagueMap's per-request wrapper (item 5(d),
-// 2026-08-31 post-wave audit): identical to leagueMap() in every field
-// except attention, which reads the honest empty shape (emptyAttentionMap)
-// for a genuinely anonymous demo visitor. leagueMap itself stays
-// request-less — its own doc comment above explains the cost of threading
-// a *http.Request through its 19 call sites for every field — but
-// attention is the one field whose correct value actually depends on who
-// is asking, so this thin wrapper carries that one exception instead.
-//
-// Viewer's own "has_seat": s.demoMode (below, Viewer) deliberately lets
-// ANY unauthenticated visitor to a demo-mode league act as team-1 for
-// interactive purposes, so a spectator can try the app without signing
-// in. But the shared chrome's attention chip is gated on has_seat too
-// (app/layout.gsx), so that same pretense made a pure spectator — who
-// manages nothing — see a "N items need attention" chip naming real
-// accepted/open trades and pick'em games that belong to the actual seated
-// managers. Every *Data(r) method that builds the "league" key calls this
-// now, not leagueMap() directly (admin.go is magnolia's file; its own
-// leagueMap() call site needs the same one-line swap — noted separately).
-func (s *Service) leagueMapForViewer(r *http.Request) map[string]any {
-	league := s.leagueMap()
-	if s.demoMode {
-		if _, signedIn := s.CurrentUser(r); !signedIn {
-			league["attention"] = emptyAttentionMap()
-			return league
+// layoutAttention uses the same state as the rest of the page shell.
+func (s *Service) layoutAttention(r *http.Request, state PersistedState, now time.Time) map[string]any {
+	if r != nil {
+		if s.demoMode {
+			if _, signedIn := s.CurrentUser(r); !signedIn {
+				return emptyAttentionMap()
+			}
+		}
+		if viewerKey, admitted := s.pickemViewerKeyForState(r, state); admitted {
+			return s.attentionMap(state, now, s.openPickemGameCount(state, now, state.Pickems[viewerKey]))
 		}
 	}
-	// Item 2 (2026-09-02 audit): attentionMap's pick'em item is league-wide
-	// by design (see its own doc comment below) — every game still open
-	// this week, not this viewer's own unpicked ones. That blind spot let
-	// a manager who had already called all 16 week-1 games keep seeing "1
-	// URGENT" for the eleven days those games stayed open for OTHER
-	// managers to pick, even though the home Action Center (which already
-	// reads the viewer's own picked_count) correctly showed STABLE. This
-	// is the one *http.Request-aware seam leagueMap's 19 call sites
-	// deliberately avoid (TestLeagueMapEmbedsAttention's own doc comment);
-	// leagueMapForViewer already carries r and already overrides
-	// league["attention"] once above for the anonymous-demo case, so the
-	// same seam re-scopes the pick'em item to the admitted viewer's own
-	// unpicked count via attentionMap's optional viewerOpenPickem
-	// argument, leaving the trades items (already correctly league-wide
-	// by design) untouched. Not admitted (no team, no membership, not the
-	// demo guest) leaves league["attention"] exactly as s.leagueMap()
-	// produced it — the chrome's own has_seat gate already hides the chip
-	// from that visitor regardless (TestLeagueMapForViewerSuppressesAttentionForAnonymousDemoViewer).
-	state := s.store.Snapshot()
-	if _, admitted := s.pickemViewerKeyForState(r, state); admitted {
-		now := s.clock()
-		league["attention"] = s.attentionMap(state, now, s.openPickemGameCountForViewer(r, state, now))
-	}
-	return league
+	return s.attentionMap(state, now)
 }
 
 // attentionMap is gap-audit item 6's small "urgent_count"/"items" projection
@@ -5216,8 +5190,11 @@ func (s *Service) attentionMap(state PersistedState, now time.Time, viewerOpenPi
 	items := make([]map[string]any, 0, 4)
 	tradesCount := 0
 	for _, offer := range state.TradeOffers {
-		from := s.teamByID(offer.FromTeamID).Name
-		to := s.teamByID(offer.ToTeamID).Name
+		if offer.Status != TradeStatusAccepted && offer.Status != TradeStatusOpen {
+			continue
+		}
+		from := s.teamView(state, offer.FromTeamID).Name
+		to := s.teamView(state, offer.ToTeamID).Name
 		switch offer.Status {
 		case TradeStatusAccepted:
 			items = append(items, map[string]any{
@@ -5242,7 +5219,7 @@ func (s *Service) attentionMap(state PersistedState, now time.Time, viewerOpenPi
 			})
 			pickemCount = 1
 		}
-	} else if open := s.openPickemGameCount(state, now); open > 0 {
+	} else if open := s.openPickemGameCount(state, now, nil); open > 0 {
 		items = append(items, map[string]any{
 			"route": "/pickem",
 			"label": CountNoun(open, "open pick'em game") + " this week",
@@ -5329,54 +5306,19 @@ func attentionChipLabel(count int) string {
 	return fmt.Sprintf("%d %s %s attention in the Action Center", count, Plural(count, "item"), verb)
 }
 
-// openPickemGameCount counts this pick'em week's games that are still open
-// for a pick (not yet kicked off, and not a void/no-line market) — a
-// league-wide fact, unlike pickemHomeSummaryFromSnapshot's "unpicked by
-// THIS viewer" count, so attentionMap can run without a *http.Request.
-func (s *Service) openPickemGameCount(state PersistedState, now time.Time) int {
+// openPickemGameCount counts open games, skipping any picks supplied for the viewer.
+func (s *Service) openPickemGameCount(state PersistedState, now time.Time, picks map[string]string) int {
 	games := s.schedule()
-	week := s.pickemWeek(games, now)
+	week := pickemWeekForSchedule(games, now, state.Schedule)
 	open := 0
-	for _, game := range gamesInWeek(games, week) {
+	for _, game := range games {
+		if game.Week != week || picks[game.ID] != "" || game.Kickoff.IsZero() || !now.Before(game.Kickoff) {
+			continue
+		}
 		if market, ok := state.PickemMarkets[game.ID]; ok && pickemMarketUnavailable(market) {
 			continue
 		}
-		if !game.Kickoff.IsZero() && now.Before(game.Kickoff) {
-			open++
-		}
-	}
-	return open
-}
-
-// openPickemGameCountForViewer is openPickemGameCount's per-viewer
-// counterpart (item 2, 2026-09-02 audit): the same still-open-this-week
-// scan, but skipping any game the admitted viewer has already picked, so
-// leagueMapForViewer's attention chip agrees with what that one manager
-// actually still has to do. Mirrors pickemHomeSummaryFromSnapshot's own
-// open_unpicked_count loop (pickem.go) without that function's heavier
-// season record/streak tallying — leagueMapForViewer runs on every
-// route's layout render, so this stays a single cheap pass. Not admitted
-// (pickemViewerKeyForState's own false) reads as zero: an unadmitted
-// visitor has no Pick'em picks of their own to call.
-func (s *Service) openPickemGameCountForViewer(r *http.Request, state PersistedState, now time.Time) int {
-	viewerKey, admitted := s.pickemViewerKeyForState(r, state)
-	if !admitted {
-		return 0
-	}
-	games := s.schedule()
-	week := s.pickemWeek(games, now)
-	picks := state.Pickems[viewerKey]
-	open := 0
-	for _, game := range gamesInWeek(games, week) {
-		if market, ok := state.PickemMarkets[game.ID]; ok && pickemMarketUnavailable(market) {
-			continue
-		}
-		if picks[game.ID] != "" {
-			continue
-		}
-		if !game.Kickoff.IsZero() && now.Before(game.Kickoff) {
-			open++
-		}
+		open++
 	}
 	return open
 }
@@ -5391,12 +5333,15 @@ const announcementBannerWindow = 72 * time.Hour
 // announcementBannerWindow old, otherwise has=false. Dismiss-free by
 // design (no per-user dismissed state this wave) — see layout.gsx.
 func (s *Service) latestAnnouncementBanner() map[string]any {
-	state := s.store.Snapshot()
+	return s.latestAnnouncementBannerForState(s.store.Snapshot(), s.clock())
+}
+
+func (s *Service) latestAnnouncementBannerForState(state PersistedState, now time.Time) map[string]any {
 	if len(state.Announcements) == 0 {
 		return map[string]any{"has": false, "body": "", "posted_at": ""}
 	}
 	latest := state.Announcements[0]
-	if s.clock().Sub(latest.PostedAt) > announcementBannerWindow {
+	if now.Sub(latest.PostedAt) > announcementBannerWindow {
 		return map[string]any{"has": false, "body": "", "posted_at": ""}
 	}
 	return map[string]any{

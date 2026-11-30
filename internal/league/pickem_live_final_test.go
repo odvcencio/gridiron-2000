@@ -21,8 +21,8 @@ func TestPickemLiveFinalSettlesEveryProjectionWithoutChangingFrozenMarket(t *tes
 		t.Fatal(err)
 	}
 	marketBefore := service.store.Snapshot().PickemMarkets[base[0].ID]
-	if !marketBefore.Frozen || !marketBefore.LinePresent || marketBefore.LineTenths != 30 {
-		t.Fatalf("test market was not frozen at the source line: %+v", marketBefore)
+	if !marketBefore.Frozen || !marketBefore.LinePresent || marketBefore.LineTenths != 35 {
+		t.Fatalf("test market was not frozen at the contest line: %+v", marketBefore)
 	}
 	if err := service.store.SetPickem("demo-guest", base[0].ID, "MIA", kickoff.Add(-time.Hour)); err != nil {
 		t.Fatal(err)

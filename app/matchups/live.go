@@ -24,6 +24,8 @@ const (
 	scoresLiveEvent         = "scores:changed"
 	scoresLiveCheckInterval = 500 * time.Millisecond
 	scoresLiveSinceKey      = "since"
+	rosterLiveSinceKey      = "roster_since"
+	rosterLiveEvent         = "roster:changed"
 )
 
 type scoresLivePayload struct {
@@ -39,9 +41,10 @@ type scoresLivePayload struct {
 // makes the WebSocket safe to lose or reconnect at any point — the same
 // design app/draft/live.go uses for the draft room.
 type ScoresLive struct {
-	hub         *hub.Hub
-	version     func() int64
-	fingerprint func() string
+	hub           *hub.Hub
+	version       func() int64
+	fingerprint   func() string
+	rosterVersion func() int64
 
 	mu        sync.Mutex
 	last      int64
@@ -69,10 +72,19 @@ func newScoresLive(version func() int64, fingerprint func() string) *ScoresLive 
 // the background loops. Browser tabs run no repeating live-score poll of
 // their own beyond the existing /api/live/week and lineup-fragment
 // fallback intervals; Start owns the one server-side detector.
-func NewScoresLive(version func() int64, fingerprint func() string) *ScoresLive {
+func NewScoresLive(version func() int64, fingerprint func() string, rosterVersion func() int64) *ScoresLive {
 	updates := newScoresLive(version, fingerprint)
+	updates.rosterVersion = rosterVersion
 	setDefaultScoresLive(updates)
 	return updates
+}
+
+// BroadcastRoster asks roster views to fetch their authoritative fragments.
+func (updates *ScoresLive) BroadcastRoster(version int64) {
+	updates.hub.BroadcastWhere(rosterLiveEvent, map[string]int64{"version": version}, func(client *hub.Client) bool {
+		since, ok := client.Metadata(rosterLiveSinceKey)
+		return ok && since != ""
+	})
 }
 
 func (updates *ScoresLive) Start(ctx context.Context) {
@@ -144,6 +156,12 @@ func (updates *ScoresLive) syncJoiningClient(ctx *hub.Context) {
 	if updates == nil || ctx == nil || ctx.Client == nil || ctx.Hub == nil {
 		return
 	}
+	if since, _ := ctx.Client.Metadata(rosterLiveSinceKey); since != "" && updates.rosterVersion != nil {
+		version := updates.rosterVersion()
+		if since != strconv.FormatInt(version, 10) {
+			ctx.Hub.Send(ctx.Client.ID, rosterLiveEvent, map[string]int64{"version": version})
+		}
+	}
 	current := updates.currentVersion()
 	since, _ := ctx.Client.Metadata(scoresLiveSinceKey)
 	// No browser needs the versions that passed while the room was empty.
@@ -195,6 +213,7 @@ func (updates *ScoresLive) handler(allowed func(*http.Request) bool) http.Handle
 		}
 		updates.hub.ServeHTTPWithMetadata(writer, request, hub.ConnectionMetadata{
 			scoresLiveSinceKey: strings.TrimSpace(request.URL.Query().Get(scoresLiveSinceKey)),
+			rosterLiveSinceKey: strings.TrimSpace(request.URL.Query().Get(rosterLiveSinceKey)),
 		})
 	})
 }
@@ -233,4 +252,15 @@ func ScoresLiveBindingPath() string {
 		return ScoresLiveHubPath
 	}
 	return updates.bindingPath()
+}
+
+// RosterLiveBindingPath captures the commit version before the page reads
+// its roster snapshot so a move during render gets a reconnect repair.
+func RosterLiveBindingPath(version int64) string {
+	path := ScoresLiveBindingPath()
+	separator := "?"
+	if strings.Contains(path, "?") {
+		separator = "&"
+	}
+	return path + separator + rosterLiveSinceKey + "=" + strconv.FormatInt(version, 10)
 }

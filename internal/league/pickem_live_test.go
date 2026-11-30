@@ -34,7 +34,7 @@ func TestPickemLiveScoresStaySeparateFromGradesAndFrozenMarkets(t *testing.T) {
 		home float64
 		want string
 	}{
-		{14, "winning"}, {12, "losing"}, {13, "tied"},
+		{14, "winning"}, {12, "losing"}, {13, "losing"},
 	} {
 		live.HomePoints = tc.home
 		status.GamesByWeek[3]["BUF"] = live
@@ -48,7 +48,7 @@ func TestPickemLiveScoresStaySeparateFromGradesAndFrozenMarkets(t *testing.T) {
 		}
 		for _, entry := range row.LeaguePicks {
 			want := tc.want
-			if entry.PickLabel == "BUF" && want != "tied" {
+			if entry.PickLabel == "BUF" {
 				if want == "winning" {
 					want = "losing"
 				} else {

@@ -18,18 +18,19 @@ import (
 // stored, so a trophy can never disagree with the scores or picks that earned
 // it. Two views read the same list: by week and by manager.
 const (
-	trophyHighScore   = "high_score"
-	trophyNailbiter   = "nailbiter"
-	trophyBlowout     = "blowout"
-	trophyToiletBowl  = "toilet_bowl"
-	trophyPickemWin   = "pickem"
-	trophyPerfectWeek = "perfect_week"
-	trophyUpsetHunter = "upset_hunter"
-	trophyContrarian  = "contrarian"
-	trophyPointsLead  = "points_leader"
-	trophyHotStreak   = "hot_streak"
-	trophyBestPicker  = "best_picker"
-	trophyBestWeek    = "best_week"
+	trophyHighScore      = "high_score"
+	trophyNailbiter      = "nailbiter"
+	trophyBlowout        = "blowout"
+	trophyToiletBowl     = "toilet_bowl"
+	trophyPickemWin      = "pickem"
+	trophyPerfectWeek    = "perfect_week"
+	trophyUpsetHunter    = "upset_hunter"
+	trophyContrarian     = "contrarian"
+	trophyPointsLead     = "points_leader"
+	trophyHotStreak      = "hot_streak"
+	trophyBestPicker     = "best_picker"
+	trophyBestWeek       = "best_week"
+	trophyMostWeeklyWins = "most_weekly_wins"
 )
 
 // hotStreakMin is the shortest weekly winning run that earns Hot Streak.
@@ -143,12 +144,10 @@ func (m trophyManagers) award(w trophyWin, team bool) TrophyAward {
 }
 
 // fantasyTrophyWins derives the fantasy weekly and season trophies from
-// closed weeks. Owners are team IDs. The three honors that already exist as
-// weekly awards (High Score, Pick'em Winner, Nailbiter) come from
-// awardsForWeek so the two surfaces cannot disagree.
-func (s *Service) fantasyTrophyWins(state PersistedState) (team []trophyWin, pickem []trophyWin) {
+// closed weeks. High Score and Nailbiter use the same rules as weekly awards.
+func (s *Service) fantasyTrophyWins(state PersistedState) (team []trophyWin) {
 	if state.Schedule == nil {
-		return nil, nil
+		return nil
 	}
 	points := map[string]float64{}
 	results := map[string][]int{} // team -> +1 win, -1 loss/tie in week order
@@ -161,12 +160,8 @@ func (s *Service) fantasyTrophyWins(state PersistedState) (team []trophyWin, pic
 		}
 		closed = true
 		prefix := fmt.Sprintf("Week %d · ", week.Week)
-		for _, award := range s.awardsForWeek(state, week) {
+		for _, award := range fantasyAwardsForWeek(week) {
 			value := strings.TrimPrefix(award.Detail, prefix)
-			if award.Kind == weeklyAwardPickem {
-				pickem = append(pickem, trophyWin{Kind: trophyPickemWin, Week: week.Week, Owner: award.Email, Value: value})
-				continue
-			}
 			if !trophyTeamEligible(state, award.TeamID, week.Week) {
 				continue
 			}
@@ -223,7 +218,7 @@ func (s *Service) fantasyTrophyWins(state PersistedState) (team []trophyWin, pic
 		}
 	}
 	if !closed {
-		return team, pickem
+		return team
 	}
 	best := math.Inf(-1)
 	for _, p := range points {
@@ -265,7 +260,7 @@ func (s *Service) fantasyTrophyWins(state PersistedState) (team []trophyWin, pic
 			}
 		}
 	}
-	return team, pickem
+	return team
 }
 
 // allTrophies is the whole case, oldest week first, season trophies last.

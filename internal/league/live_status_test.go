@@ -17,9 +17,13 @@ func TestStateFingerprintCarriesLiveVersion(t *testing.T) {
 	version := int64(1)
 	svc.SetLiveVersionSource(func() int64 { return version })
 	before := svc.StateFingerprint(1)
+	pageBefore := svc.PageFingerprint(1)
 	version = 2
 	if after := svc.StateFingerprint(1); after == before {
 		t.Fatal("a live version move must change the fingerprint")
+	}
+	if after := svc.PageFingerprint(1); after != pageBefore {
+		t.Fatalf("a live score triggered a document refresh: %s -> %s", pageBefore, after)
 	}
 }
 

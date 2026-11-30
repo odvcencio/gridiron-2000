@@ -863,6 +863,10 @@ const (
 // v0.54/v0.55 change.
 func dropFeatureHubPreload(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/fragment") || strings.Contains(r.URL.Path, "/fragment/") {
+			next.ServeHTTP(w, r)
+			return
+		}
 		rec := &htmlCaptureWriter{ResponseWriter: w}
 		next.ServeHTTP(rec, r)
 		rec.flush()
@@ -1195,7 +1199,8 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	practiceLive := draftpage.NewPracticeLive(practiceRegistry)
 	draftpage.InstallPractice(practiceRegistry)
 	rt.starters = append(rt.starters, practiceRegistry.Run)
-	scoresLive := matchupspage.NewScoresLive(liveRuntime.Poller.Version, leagueFingerprint)
+	scoresLive := matchupspage.NewScoresLive(liveRuntime.Poller.Version, leagueFingerprint, league.Default().RosterCommitVersion)
+	league.Default().SetRosterCommitSink(scoresLive.BroadcastRoster)
 	rt.starters = append(rt.starters, scoresLive.Start)
 	// lockerLive (GC-4) runs no Start ticker of its own — see LockerLive's
 	// doc comment: a Locker Room mutation is always a synchronous HTTP
@@ -1365,14 +1370,12 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	// way stylesheetHref is, for the identical reason.
 	manifestHref := hashedPublicAssetHref(root, "manifest.webmanifest")
 	appleTouchIconHref := hashedPublicAssetHref(root, "apple-touch-icon.png")
-	// The navigation runtime is a fixed, build-time string (compiled into
-	// this binary via runtimehost's go:embed), so its hash never changes
-	// mid-process either — hashed once here for the same reason
-	// stylesheetHref is. See the router.SetNavigationHead call below for
-	// why this replaces app.EnableNavigation's default inline script.
-	navigationRuntimeSum := sha256.Sum256([]byte(runtimehost.NavigationRuntime))
-	navigationRuntimeHash := hex.EncodeToString(navigationRuntimeSum[:8])
-	navigationRuntimeHref := "/gosx-nav/" + navigationRuntimeHash + ".js"
+	gridironBrowserScript := lineupDragPreviewScript + "\n" + teamTerminalScript + "\n" + refreshScrollScript
+	if pushEnabled {
+		gridironBrowserScript += "\n" + pushClientScript
+	}
+	gridironBrowserHash := sha256.Sum256([]byte(gridironBrowserScript))
+	gridironBrowserHref := "/gridiron-browser/" + hex.EncodeToString(gridironBrowserHash[:8]) + ".js"
 
 	router := route.NewRouter()
 	router.SetLayout(func(ctx *route.RouteContext, body gosx.Node) gosx.Node {
@@ -1459,52 +1462,15 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 		}
 		return server.HTMLDocument(ctx.Document(appName, body))
 	})
-	// gap-audit "externalize the 88KB inline navigation runtime" (wave 3):
-	// App.EnableNavigation's default head builder inlines
-	// runtimehost.NavigationRuntime (88,076 bytes) as a literal <script>
-	// body on every single page render — 71-93% of a typical page's
-	// transfer. route.Router.SetNavigationHead lets an app supply its own
-	// <head> builder instead; called here rather than through
-	// app.EnableNavigation() (removed below, see the comment beside it),
-	// because App.Build's registerMountRoutes overwrites any
-	// router.SetNavigationHead already set with its own default
-	// (navigationScriptWithNonce) whenever App.navigation is true — see
-	// m31labs.dev/gosx@v0.53.10/server/server.go (registerMountRoutes,
-	// ~line 702). The per-request data-gosx-navigation-state/-current-path
-	// attributes and every other navigation-runtime behavior come from
-	// RouteContext.NavigationEnabled() (true whenever this router's
-	// navigationHead is non-nil — route.go's newRouteContext, ~line 644),
-	// not from App.EnableNavigation directly, so this router-level call is
-	// sufficient on its own for a route.Router-based, app.Mount-registered
-	// app like this one (server.go's other App.navigation reader, ~line
-	// 1007, only fires for app.Page/app.API document routes, which this
-	// app does not register — it uses app.Mount exclusively).
-	//
-	// The script loads synchronously (no "defer"): the runtime's own
-	// bottom-of-file bootstrap (client/runtime/host/navigation.ts, ~line
-	// 6658) only re-scans the initial document through a
-	// "DOMContentLoaded" listener when document.readyState is still
-	// "loading" at the moment the script executes. A deferred script runs
-	// after the parser has already flipped readyState to "interactive"
-	// (the HTML spec's own script-processing order), which would silently
-	// skip that re-scan; a plain blocking external script keeps the exact
-	// timing an inline script already has today.
+	// Serve the pinned GoSX navigation bundle through its precompressed,
+	// content-hashed runtime route. Deferred scripts execute in document order.
 	router.SetNavigationHead(func(nonce string) gosx.Node {
-		head := `<script data-gosx-navigation="true" src="` + navigationRuntimeHref + `"` + navigationScriptNonceAttr(nonce) + `></script>`
-		// The Team terminal's drag preview (lineup_drag_preview.go) rides the
-		// same nonce; it is inert on any page without a transfer grip.
-		head += `<script data-gridiron-drag-preview="true"` + navigationScriptNonceAttr(nonce) + `>` + lineupDragPreviewScript + `</script>`
-		// Keep the document viewport through Pick'em's live subtree swaps.
-		head += `<script data-gridiron-pickem-scroll="true"` + navigationScriptNonceAttr(nonce) + `>` + pickemScrollScript + `</script>`
-		head += `<script data-gridiron-team-terminal="true"` + navigationScriptNonceAttr(nonce) + `>` + teamTerminalScript + `</script>`
-		if pushEnabled {
-			// The push client (push_transport.go) needs the same nonce the
-			// navigation runtime carries; nothing else on the page may run
-			// inline under the strict CSP.
-			head += `<script data-gridiron-push="true"` + navigationScriptNonceAttr(nonce) + `>` + pushClientScript + `</script>`
-		}
-		return gosx.RawHTML(head)
+		nonceAttr := navigationScriptNonceAttr(nonce)
+		return gosx.RawHTML(
+			`<script data-gosx-navigation="true" defer src="` + runtimehost.NavigationRuntimePath + `"` + nonceAttr + `></script>` +
+				`<script defer src="` + gridironBrowserHref + `"` + nonceAttr + `></script>`)
 	})
+
 	// Authentication and onboarding redirects belong to the file routes
 	// themselves. GoSX applies this middleware only after a page or action
 	// route matches, so an unknown URL keeps the normal truthful 404 instead
@@ -1545,18 +1511,13 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	app.Use(csrfExemptClientEvents(csrfFailureRenderer(sessions.Protect, stylesheetHref)))
 	app.Use(authManager.Middleware)
 	app.SetPublicDir(filepath.Join(root, "public"))
-	// Serves the externalized navigation runtime router.SetNavigationHead
-	// (above) now references. The hash is in the path (not a "?v=" query,
-	// unlike hashedPublicAssetHref) because this is a synthesized route,
-	// not a public/ file GoSX's own servePublic already conditions on a
-	// query string — a literal immutable Cache-Control here needs no such
-	// condition, since this exact path only ever serves these exact bytes.
-	app.Mount("GET "+navigationRuntimeHref, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	app.Mount("GET "+gridironBrowserHref, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		io.WriteString(w, runtimehost.NavigationRuntime)
+		_, _ = io.WriteString(w, gridironBrowserScript)
 	}))
+
 	// A browser's automatic "/favicon.ico" request 404ed on every cold
 	// load before this route existed — the page's own <link rel="icon"
 	// href="/favicon.svg"> (above) never answers that request, since
@@ -1695,7 +1656,10 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 		}, nil
 	})
 	app.Mount("GET /api/live/week", liveWeekAPIHandler(requireLeagueAccess))
-	registerLeagueHeartbeatAPIs(app, league.Default(), leagueFingerprint, league.Default().Now)
+	registerLeagueHeartbeatAPIs(app, league.Default(), func() string {
+		_, poolVersion := fantasyPool.Players()
+		return league.Default().PageFingerprint(poolVersion)
+	}, league.Default().Now)
 	app.API("GET /api/league/week-version", func(ctx *server.Context) (any, error) {
 		ctx.NoStore()
 		return map[string]any{"fingerprint": league.Default().WeekFingerprint()}, nil
@@ -1760,10 +1724,9 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	app.Mount(draftpage.PracticeLiveHubPath, practiceLive.Handler(league.Default()))
 	app.Mount(matchupspage.ScoresLiveHubPath, scoresLive.Handler(league.Default()))
 	app.Mount(lockerpage.LockerLiveHubPath, lockerLive.Handler(league.Default()))
-	// Player-pool/waiver and transaction regions are read-only projections.
-	// Their shared 4-second interval is the declared cross-client convergence
-	// bound; managed player mutations signal the same regions immediately while
-	// native forms continue through their existing POST-redirect-GET paths.
+	// Roster commits refresh open player and lineup fragments through the
+	// hub. The interval still updates time-sensitive controls and repairs
+	// missed events.
 	app.Mount("GET /players/fragment/pool", playerspage.PlayersPoolFragmentHandler(league.Default()))
 	app.Mount("GET /players/fragment/waivers", playerspage.PlayersWaiverFragmentHandler(league.Default()))
 	app.Mount("GET /activity/fragment", activitypage.ActivityFragmentHandler(league.Default()))

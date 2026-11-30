@@ -3,6 +3,7 @@ package league
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -42,14 +43,37 @@ func weeklyAward(kind string, week int, teamID, email, icon, title, detail strin
 
 func sameAwardScore(a, b float64) bool { return math.Abs(a-b) < 0.0001 }
 
-// awardsForWeek derives the three weekly honors once the fantasy week is
-// closed: highest score, best Pick'em win total, and the narrowest fantasy
-// victory. Exact ties award every qualifying manager/team.
+// awardsForWeek combines fantasy honors and the settled Pick'em result.
 func (s *Service) awardsForWeek(state PersistedState, week ScheduleWeek) []WeeklyAwardView {
 	if !scheduleWeekIsFinal(week) {
 		return nil
 	}
+	awards := fantasyAwardsForWeek(week)
+	if len(state.Pickems) > 0 {
+		allGames := s.pickemSchedule()
+		games := gamesInWeek(allGames, week.Week)
+		if slices.Contains(pickemSettledWeeks(games, state.PickemMarkets), week.Week) {
+			in := pickemTrophyInputFor(state, allGames, []int{week.Week}, s.clock())
+			for _, winner := range pickemWeeklyWinners(in, week.Week) {
+				member, _ := memberByEmail(state.Members, winner.Owner)
+				awards = append(awards, weeklyAward(weeklyAwardPickem, week.Week, member.TeamID, winner.Owner, "◎", "Pick'em Winner", fmt.Sprintf("Week %d · %s", week.Week, winner.Value)))
+			}
+		}
+	}
+	sort.SliceStable(awards, func(i, j int) bool {
+		if awards[i].Kind != awards[j].Kind {
+			return awards[i].Kind < awards[j].Kind
+		}
+		if awards[i].TeamID != awards[j].TeamID {
+			return awards[i].TeamID < awards[j].TeamID
+		}
+		return awards[i].Email < awards[j].Email
+	})
+	return awards
+}
 
+// fantasyAwardsForWeek grades a closed fantasy week.
+func fantasyAwardsForWeek(week ScheduleWeek) []WeeklyAwardView {
 	awards := make([]WeeklyAwardView, 0, 4)
 	highScore := math.Inf(-1)
 	for _, matchup := range week.Matchups {
@@ -66,36 +90,6 @@ func (s *Service) awardsForWeek(state PersistedState, week ScheduleWeek) []Weekl
 					seen[entry.teamID] = true
 					awards = append(awards, weeklyAward(weeklyAwardHighScore, week.Week, entry.teamID, "", "★", "High Score", fmt.Sprintf("Week %d · %.1f points", week.Week, entry.score)))
 				}
-			}
-		}
-	}
-
-	bestWins := 0
-	type pickemCandidate struct {
-		email  string
-		teamID string
-		record PickemATSRecord
-	}
-	var candidates []pickemCandidate
-	allGames := s.pickemSchedule()
-	games := gamesInWeek(allGames, week.Week)
-	now := s.clock()
-	for email, picks := range state.Pickems {
-		enteredAt := effectivePickemEnteredAt(state, email, allGames)
-		record := tallyPicks(games, state.PickemMarkets, picks, enteredAt, now)
-		if record.Wins+record.Losses == 0 {
-			continue
-		}
-		member, _ := memberByEmail(state.Members, email)
-		candidates = append(candidates, pickemCandidate{email: email, teamID: member.TeamID, record: record})
-		if record.Wins > bestWins {
-			bestWins = record.Wins
-		}
-	}
-	if bestWins > 0 {
-		for _, candidate := range candidates {
-			if candidate.record.Wins == bestWins {
-				awards = append(awards, weeklyAward(weeklyAwardPickem, week.Week, candidate.teamID, candidate.email, "◎", "Pick'em Winner", fmt.Sprintf("Week %d · %d-%d", week.Week, candidate.record.Wins, candidate.record.Losses)))
 			}
 		}
 	}
@@ -121,15 +115,6 @@ func (s *Service) awardsForWeek(state PersistedState, week ScheduleWeek) []Weekl
 		}
 	}
 
-	sort.SliceStable(awards, func(i, j int) bool {
-		if awards[i].Kind != awards[j].Kind {
-			return awards[i].Kind < awards[j].Kind
-		}
-		if awards[i].TeamID != awards[j].TeamID {
-			return awards[i].TeamID < awards[j].TeamID
-		}
-		return awards[i].Email < awards[j].Email
-	})
 	return awards
 }
 
@@ -152,16 +137,21 @@ func awardBelongsToMember(award WeeklyAwardView, member Member, email string) bo
 }
 
 func (s *Service) activeWeeklyAwards(state PersistedState, member Member, email string, nowWeek int) []WeeklyAwardView {
-	if nowWeek <= 1 {
+	if nowWeek <= 1 || state.Schedule == nil {
 		return nil
 	}
-	var out []WeeklyAwardView
-	for _, award := range s.allWeeklyAwards(state) {
-		if award.Week == nowWeek-1 && awardBelongsToMember(award, member, email) {
-			out = append(out, award)
+	for _, week := range state.Schedule.Weeks {
+		if week.Week == nowWeek-1 {
+			var out []WeeklyAwardView
+			for _, award := range s.awardsForWeek(state, week) {
+				if awardBelongsToMember(award, member, email) {
+					out = append(out, award)
+				}
+			}
+			return out
 		}
 	}
-	return out
+	return nil
 }
 
 func (s *Service) weeklyAwardsForTeam(state PersistedState, teamID string) []WeeklyAwardView {

@@ -693,7 +693,7 @@ func init() {
 			// The Team lineup region's interval/signal refresh is inert unless
 			// the page opts into GoSX's bootstrap runtime.
 			ctx.Runtime().EnableBootstrap()
-			ctx.Runtime().BindHub(matchupspage.ScoresLiveHubName, matchupspage.ScoresLiveBindingPath(), nil)
+			ctx.Runtime().BindHub(matchupspage.ScoresLiveHubName, matchupspage.RosterLiveBindingPath(league.Default().RosterCommitVersion()), nil)
 			data := prepareTeamData(league.Default().TeamData(ctx.Request), ctx.Request)
 			strip := league.Default().ManagerTrophyStrip(ctx.Request)
 			data["manager_achievement_rows"] = strip["rows"]

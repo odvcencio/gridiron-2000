@@ -365,16 +365,17 @@ func playerRosterZoneCounts(state PersistedState, teamID string) (general, reser
 // before that, every row renders honestly with adds, claims, and drops
 // disabled rather than permit roster churn while the draft is still live.
 func (s *Service) PlayersData(r *http.Request) map[string]any {
-	viewer := s.Viewer(r)
+	state := s.store.Snapshot()
+	viewer := s.viewerForSnapshot(r, state)
 	teamID, _ := viewer["team_id"].(string)
 	hasSeat, _ := viewer["has_seat"].(bool)
-	state := s.store.Snapshot()
 	publicEntry := s.publicEntryDataForViewerState(r, viewer, state)
 	pool := s.pool()
 	poolUnavailable := playerPoolIsUnavailable(pool)
 	canEdit := hasSeat && !poolUnavailable
 	scoringValues := s.currentScoringValues()
-	owner := rosterOwner(currentRosters(state))
+	rosters := currentRosters(state)
+	owner := rosterOwner(rosters)
 	open := draftComplete(state)
 	now := s.clock()
 	games := s.schedule()
@@ -382,7 +383,7 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 	// Resolved once for the same reason scoringValues is: matchupIndexFor
 	// scans the whole schedule, and this pool renders every player in the
 	// league.
-	matchup := s.matchupIndexFor(games, s.pickemWeek(games, now))
+	matchup := s.matchupIndexFor(games, pickemWeekForSchedule(games, now, state.Schedule))
 	matchupLabel, hasMatchupLabel := s.MatchupSourceLabel()
 	faab := s.cfg.Waivers.Mode == "faab"
 
@@ -425,7 +426,7 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 	scoredWeek, scoredLines, scoredComplete := s.poolScoredWeek(games, now)
 	scoredByKey := weekStatLinesByKey(scoredLines)
 
-	myRoster := currentRosters(state)[teamID]
+	myRoster := rosters[teamID]
 	preset := CurrentRoster()
 	rosterCap := preset.Total()
 	generalRosterCap := preset.Starters() + preset.Bench
@@ -439,30 +440,49 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 	// row, matching scoringValues/matchup above.
 	drafted := draftedByPlayerID(state)
 
-	// poolEntry keeps each row beside the number the pool orders by, so the
-	// sort never has to read a formatted string back out of the row map.
+	// Filter and rank the entire pool, then build display rows only for
+	// the page being returned.
 	type poolEntry struct {
-		row    map[string]any
+		index  int
 		points float64
 		scored bool
 	}
 	entries := make([]poolEntry, 0, len(pool.players))
-	for _, player := range pool.players {
+	for index, player := range pool.players {
 		if pos != "" && pos != "ALL" && player.Position != pos {
 			continue
 		}
-		if !playerMatchesQuery(player, query) {
+		if !playerMatchesQuery(player, query) || (availFree && owner[player.ID] != "") {
 			continue
 		}
+		if _, isWatched := watched[player.ID]; availWatch && !isWatched {
+			continue
+		}
+		entry := poolEntry{index: index}
+		if sortMode == "week" && scoredWeek > 0 {
+			if line, joined := scoredByKey[playerStatKey(player)]; joined {
+				entry.points, entry.scored = scorePlayerStats(line.Stats, scoringValues), true
+			}
+		}
+		entries = append(entries, entry)
+	}
+	// A posted result ranks above a missing result, even with negative
+	// points. Stable sorting keeps pool rank as the tiebreaker.
+	if sortMode == "week" {
+		sort.SliceStable(entries, func(i, j int) bool {
+			if entries[i].scored != entries[j].scored {
+				return entries[i].scored
+			}
+			return entries[i].points > entries[j].points
+		})
+	}
+	pagination := newPoolPagination(len(entries), r.URL.Query().Get("page"))
+	rows := make([]map[string]any, 0, pagination.End-pagination.Start)
+	for _, entry := range entries[pagination.Start:pagination.End] {
+		player := pool.players[entry.index]
 		ownerID := owner[player.ID]
 		rostered := ownerID != ""
-		if availFree && rostered {
-			continue
-		}
 		_, isWatched := watched[player.ID]
-		if availWatch && !isWatched {
-			continue
-		}
 		row := playerMap(player, scoringValues, matchup, drafted)
 		row["rostered"] = rostered
 		row["watched"] = isWatched
@@ -503,7 +523,7 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 		// anywhere before this, only the bare code, with no title at all.
 		ownerAbbr, ownerName := "", ""
 		if rostered {
-			owningTeam := s.teamByID(ownerID)
+			owningTeam := s.teamView(state, ownerID)
 			ownerAbbr = owningTeam.Abbreviation
 			ownerName = owningTeam.Name
 		}
@@ -532,53 +552,20 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 		row["drop_lock_reason"] = dropLockReason
 		row["can_drop"] = canEdit && open && rostered && ownerID == teamID && !dropLocked
 
-		// week_points is what this player actually scored in the reported
-		// week, under this league's own scoring values, through the same
-		// scorePlayerStats engine the matchup ledger uses -- never the
-		// Player.Points field, which no source populates (see
-		// weeklyPlayerPointsText). A player with no posted line reads "—",
-		// which is a different claim from a real "0.0".
-		weekPoints, scored := 0.0, false
-		if scoredWeek > 0 {
-			if line, joined := scoredByKey[playerStatKey(player)]; joined {
-				weekPoints, scored = scorePlayerStats(line.Stats, scoringValues), true
-			}
-		}
 		row["week_points"] = "—"
-		weekBreakdown := ""
-		if scored {
-			row["week_points"] = fmt.Sprintf("%.1f", weekPoints)
-			// The same rule-by-rule text /matchups hangs off a starter's
-			// score (weeklyPlayerScoredBreakdown), from the same engine, so
-			// a pool figure and a matchup figure can never explain
-			// themselves differently.
-			weekBreakdown = ScoreBreakdownText(scoredByKey[playerStatKey(player)].Stats, scoringValues)
-		}
-		row["week_points_breakdown"] = weekBreakdown
-		row["has_week_points"] = scored
-		entries = append(entries, poolEntry{row: row, points: weekPoints, scored: scored})
-	}
-
-	// A player who posted a line outranks one who did not, whatever the
-	// number: an unscored row means "did not play, or nothing posted", which
-	// is not the same as a bad game and must not sort between two real
-	// results. SliceStable keeps the pool's own market/house order intact
-	// inside each tie and across the whole unscored block, so "rank" order
-	// is exactly what remains when no week has posted anything.
-	if sortMode == "week" {
-		sort.SliceStable(entries, func(i, j int) bool {
-			if entries[i].scored != entries[j].scored {
-				return entries[i].scored
+		row["week_points_breakdown"] = ""
+		row["has_week_points"] = false
+		if line, joined := scoredByKey[playerStatKey(player)]; scoredWeek > 0 && joined {
+			points := entry.points
+			if sortMode == "rank" {
+				points = scorePlayerStats(line.Stats, scoringValues)
 			}
-			return entries[i].points > entries[j].points
-		})
+			row["week_points"] = fmt.Sprintf("%.1f", points)
+			row["week_points_breakdown"] = ScoreBreakdownText(line.Stats, scoringValues)
+			row["has_week_points"] = true
+		}
+		rows = append(rows, row)
 	}
-	rows := make([]map[string]any, 0, len(entries))
-	for _, entry := range entries {
-		rows = append(rows, entry.row)
-	}
-	pagination := newPoolPagination(len(rows), r.URL.Query().Get("page"))
-	rows = rows[pagination.Start:pagination.End]
 
 	dropOptions := make([]map[string]any, 0, len(myRoster))
 	for _, id := range myRoster {
@@ -605,10 +592,11 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 	order := waiverOrder(state, s.cfg, games, now)
 	orderRows := make([]map[string]any, 0, len(order))
 	for index, id := range order {
+		team := s.teamView(state, id)
 		orderRows = append(orderRows, map[string]any{
 			"position": index + 1,
-			"name":     s.teamByID(id).Name,
-			"abbr":     s.teamByID(id).Abbreviation,
+			"name":     team.Name,
+			"abbr":     team.Abbreviation,
 			"mine":     id == teamID,
 		})
 	}
@@ -715,7 +703,7 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 		"has_trending":       len(trendingAdds)+len(trendingDrops) > 0,
 		"viewer":             viewer,
 		"public_entry":       publicEntry,
-		"league":             s.leagueMapForViewer(r),
+		"league":             s.leagueMapForSnapshot(r, state),
 		"can_edit":           canEdit,
 		"pool_unavailable":   poolUnavailable,
 		"free_agency_open":   open,
