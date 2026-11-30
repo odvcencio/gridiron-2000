@@ -440,3 +440,45 @@ func TestPickemSeasonStandingsRankByWeeksWonThenTotalWinsThenBestWeek(t *testing
 		t.Fatalf("week 5 first place = %+v, want Live Leader with a 1-0 record", row)
 	}
 }
+
+func TestPickemManagerLabelsDistinguishSharedNames(t *testing.T) {
+	t.Setenv("PICKEM_MANAGER_LABELS", `{"team-2":"Sam A","team-6":"Sam D"}`)
+	cfg, _, err := finishConfigLoad(DefaultConfig(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newTestService(t, true)
+	svc.cfg = cfg
+
+	const aqua = "sam-a@example.com"
+	const orange = "sam-d@example.com"
+	const coManager = "sam-co@example.com"
+	state := svc.store.Snapshot()
+	state.Members[aqua] = Member{TeamID: "team-2", Name: "Sam", Email: aqua}
+	state.Members[orange] = Member{TeamID: "team-6", Name: "Sam", Email: orange}
+	state.Members[coManager] = Member{TeamID: "team-2", Role: "co", Name: "Sam", Email: coManager}
+	now := svc.clock()
+	games := []GameInfo{{
+		ID: "game", Week: 1, Away: "BUF", Home: "MIA", Kickoff: now.Add(-time.Hour),
+		AwayScore: 10, HomeScore: 20, ScoresPresent: true, Final: true,
+	}}
+	state.PickemMarkets = frozenPickemMarkets(games)
+	state.Pickems[aqua] = map[string]string{"game": "BUF"}
+	state.Pickems[orange] = map[string]string{"game": "MIA"}
+
+	_, standings := svc.pickemSeasonHighlights(state, games, now)
+	for _, ranks := range []map[string]pickemSeasonStanding{nil, standings} {
+		board := svc.pickemLeaderboard(state, games, games, now, ranks)
+		if len(board) != 2 || board[0].Name != "Sam D" || board[0].TrophyHref != TrophyManagerHref(orange) ||
+			board[1].Name != "Sam A" || board[1].TrophyHref != TrophyManagerHref(aqua) {
+			t.Fatalf("standings = %+v, want Sam D and Sam A linked to their own trophy cases", board)
+		}
+	}
+	if names := svc.pickemNotEnteredNames(state); len(names) != 1 || names[0] != "Sam" {
+		t.Errorf("co-manager entry = %v, want account display name", names)
+	}
+	if names := svc.trophyManagersFor(state).names; names[trophyManagerKey(aqua)] != "Sam A" ||
+		names[trophyManagerKey(orange)] != "Sam D" || names[trophyManagerKey(coManager)] != "Sam" {
+		t.Errorf("trophy names = %v, want separate labels for each manager", names)
+	}
+}

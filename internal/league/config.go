@@ -140,6 +140,8 @@ type Config struct {
 	Season    int
 
 	Teams []TeamSeed
+	// PickemManagerLabels names primary managers by team ID for Pick'em and trophies.
+	PickemManagerLabels map[string]string
 
 	DraftAt time.Time
 	Rounds  int
@@ -344,7 +346,7 @@ func DefaultConfig() Config {
 }
 
 // LoadConfig resolves league.json per the lookup order in resolveConfigPath,
-// applies the seven env overrides that have a file twin (spec section 3.3),
+// applies the runtime environment overrides,
 // and validates the result. No file found at any location returns
 // DefaultConfig() with a nil error — that is the supported "unconfigured"
 // state, not a failure. A file found but invalid, or an explicit
@@ -378,7 +380,7 @@ func LoadConfig() (Config, error) {
 // LoadConfigFile reads and validates exactly path. It never performs the
 // runtime config-path lookup and never reads any process environment, so an
 // explicit file cannot be redirected by LEAGUE_FILE, GOSX_APP_ROOT, DATA_FILE,
-// or one of the runtime's seven supported field overrides. Warnings are
+// or any of the runtime field overrides. Warnings are
 // returned to the caller rather than logged.
 func LoadConfigFile(path string) (Config, []string, error) {
 	raw, err := os.ReadFile(path)
@@ -412,8 +414,7 @@ func LoadConfigFileBytes(path string, raw []byte) (Config, []string, error) {
 }
 
 // LoadConfigFileWithEnvOverrides reads exactly path and applies the same
-// seven documented field overrides as LoadConfig: APP_NAME, DRAFT_TZ,
-// LEAGUE_URL, SCORING_FORMAT, DRAFT_AT, SEASON_START_AT, and NFL_SEASON.
+// documented field overrides as LoadConfig.
 // It deliberately does not consult the runtime path-lookup variables
 // LEAGUE_FILE, GOSX_APP_ROOT, or DATA_FILE. This is used by leaguecheck, whose
 // documented contract includes the field overrides while keeping --file
@@ -674,8 +675,7 @@ func envOverride(target *string, key string) {
 	}
 }
 
-// applyEnvOverrides implements the spec section 3.3 precedence table: the
-// seven env keys that may override a file (or default) value. A non-empty
+// applyEnvOverrides implements the runtime environment overrides. A non-empty
 // malformed override fails closed: an operator who set an invalid value must
 // never get a successful boot that silently retained a value they intended to
 // replace. Empty/unset values remain no-ops.
@@ -704,6 +704,11 @@ func applyEnvOverrides(cfg *Config) error {
 			return fmt.Errorf("league config: NFL_SEASON must be an integer from 2020 to 2100")
 		}
 		cfg.Season = parsed
+	}
+	if value := strings.TrimSpace(os.Getenv("PICKEM_MANAGER_LABELS")); value != "" {
+		if err := json.Unmarshal([]byte(value), &cfg.PickemManagerLabels); err != nil || cfg.PickemManagerLabels == nil {
+			return fmt.Errorf("league config: PICKEM_MANAGER_LABELS must be a JSON object mapping team IDs to names")
+		}
 	}
 	return nil
 }
@@ -780,6 +785,11 @@ func validateConfig(cfg *Config) (warnings []string, err error) {
 		if team.Division != "" {
 			teamsWithDivision++
 			divisionCounts[team.Division]++
+		}
+	}
+	for teamID, name := range cfg.PickemManagerLabels {
+		if !seenIDs[teamID] || strings.TrimSpace(name) == "" {
+			return nil, fmt.Errorf("league config: PICKEM_MANAGER_LABELS requires a configured team ID and a non-empty name")
 		}
 	}
 	if teamsWithDivision != 0 && teamsWithDivision != n {

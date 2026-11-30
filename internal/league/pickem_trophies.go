@@ -388,7 +388,7 @@ func (s *Service) pickemSeasonHighlights(state PersistedState, allGames []GameIn
 		var names []string
 		for _, w := range wins {
 			if w.Kind == kind {
-				names = append(names, s.pickemDisplayName(state, w.Owner))
+				names = append(names, s.pickemDisplayName(state.Members[w.Owner], w.Owner))
 				row.Value = w.Value
 			}
 		}
@@ -401,10 +401,13 @@ func (s *Service) pickemSeasonHighlights(state PersistedState, allGames []GameIn
 	return out, standings
 }
 
-// pickemDisplayName is the leaderboard's own naming rule: the member's name,
-// else the local part of the email.
-func (s *Service) pickemDisplayName(state PersistedState, email string) string {
-	name := strings.TrimSpace(state.Members[email].Name)
+func (s *Service) pickemDisplayName(member Member, email string) string {
+	if member.Role == "" {
+		if label := strings.TrimSpace(s.cfg.PickemManagerLabels[member.TeamID]); label != "" {
+			return label
+		}
+	}
+	name := strings.TrimSpace(member.Name)
 	if name == "" {
 		name = strings.Split(email, "@")[0]
 	}

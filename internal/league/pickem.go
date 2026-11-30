@@ -1050,7 +1050,7 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 	seasonRecord := tallyPicks(allGames, state.PickemMarkets, viewerPicks, viewerEnteredAt, now)
 	weekRecord := tallyPicks(weekGames, state.PickemMarkets, viewerPicks, viewerEnteredAt, now)
 	streak := pickemStreak(allGames, state.PickemMarkets, viewerPicks, viewerEnteredAt, now)
-	notEntered := pickemNotEnteredNames(state)
+	notEntered := s.pickemNotEnteredNames(state)
 	viewer := s.viewerForSnapshot(r, state)
 	liveScoreNote := "Live ATS standings are provisional. Records settle when games are final."
 	if !hasLiveStatus || !liveStatus.Enabled {
@@ -1125,7 +1125,7 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 // board names them so "why is X not on the board?" answers itself instead
 // of reading as a missing person. A member's pick rows live under their
 // own email, the same key pickemViewerKeyForState admits.
-func pickemNotEnteredNames(state PersistedState) []string {
+func (s *Service) pickemNotEnteredNames(state PersistedState) []string {
 	names := make([]string, 0, len(state.Members))
 	for key, member := range state.Members {
 		owner := strings.ToLower(strings.TrimSpace(member.Email))
@@ -1135,11 +1135,7 @@ func pickemNotEnteredNames(state PersistedState) []string {
 		if len(state.Pickems[owner]) > 0 || len(state.Pickems[key]) > 0 || len(state.Pickems[member.Email]) > 0 {
 			continue
 		}
-		name := strings.TrimSpace(member.Name)
-		if name == "" {
-			name = strings.Split(owner, "@")[0]
-		}
-		names = append(names, name)
+		names = append(names, s.pickemDisplayName(member, owner))
 	}
 	sort.Strings(names)
 	return names
@@ -1201,10 +1197,7 @@ func (s *Service) pickemLeaderboard(state PersistedState, games, entryGames []Ga
 	for email, entry := range tallies {
 		member := state.Members[email]
 		standing := standings[email]
-		name := strings.TrimSpace(member.Name)
-		if name == "" {
-			name = strings.Split(email, "@")[0]
-		}
+		name := s.pickemDisplayName(member, email)
 		team := ""
 		if member.TeamID != "" {
 			team = s.teamAbbreviation(member.TeamID)

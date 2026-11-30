@@ -281,6 +281,11 @@ public repo.
 The real file lives at `deploy/local/league.json`, which is gitignored
 (see `.gitignore`'s `deploy/local/` entry). It is never committed.
 
+To distinguish primary managers who share a name in Pick'em and trophy
+displays, set `PICKEM_MANAGER_LABELS` in the private deployment environment.
+Use a JSON object with configured team IDs and their display labels, such as
+`{"team-1":"Sam A","team-2":"Sam B"}`.
+
 ## Creating the ConfigMap
 
 From the repository root, with `deploy/local/league.json` populated:

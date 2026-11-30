@@ -99,7 +99,7 @@ func (s *Service) trophyManagersFor(state PersistedState) trophyManagers {
 	for _, email := range emails {
 		member := state.Members[email]
 		key := trophyManagerKey(email)
-		m.names[key] = s.pickemDisplayName(state, email)
+		m.names[key] = s.pickemDisplayName(member, email)
 		if member.TeamID != "" && member.Role == "" {
 			m.teamKey[member.TeamID] = key
 		}
@@ -107,7 +107,7 @@ func (s *Service) trophyManagersFor(state PersistedState) trophyManagers {
 	for owner := range state.Pickems {
 		key := trophyManagerKey(owner)
 		if _, ok := m.names[key]; !ok {
-			m.names[key] = s.pickemDisplayName(state, owner)
+			m.names[key] = s.pickemDisplayName(state.Members[owner], owner)
 		}
 	}
 	for _, team := range s.Teams() {
