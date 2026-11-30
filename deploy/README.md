@@ -285,6 +285,9 @@ To distinguish primary managers who share a name in Pick'em and trophy
 displays, set `PICKEM_MANAGER_LABELS` in the private deployment environment.
 Use a JSON object with configured team IDs and their display labels, such as
 `{"team-1":"Sam A","team-2":"Sam B"}`.
+End a label with a space and `{surname}` to keep everything after the first
+word of the manager's saved name. For example, `Sam A {surname}` renders as
+`Sam A Rivera` for a manager named `Sam Rivera`.
 
 ## Creating the ConfigMap
 

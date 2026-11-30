@@ -376,10 +376,13 @@ func TestPickemMostWeeklyWinsCountsSharedFirstsAcrossSettledWeeks(t *testing.T) 
 			{Owner: "three", Picks: append(picks(3, true, true, true, true, true), picks(4, true)...)},
 		},
 	}
-	wins, _ := pickemSeasonWins(in)
+	wins, standings := pickemSeasonWins(in)
 	winners := winsByKind(wins)[trophyMostWeeklyWins]
 	if len(winners) != 2 || winners[0] != "one" || winners[1] != "two" {
 		t.Fatalf("most weeks won = %v, want one and two with two shared weeks each", winners)
+	}
+	if standings["one"].weeksWon != 2 || standings["two"].weeksWon != 2 || standings["three"].weeksWon != 1 {
+		t.Errorf("season standings = %+v, want two full weekly wins for each co-winner and one for the third entrant", standings)
 	}
 }
 
@@ -442,7 +445,7 @@ func TestPickemSeasonStandingsRankByWeeksWonThenTotalWinsThenBestWeek(t *testing
 }
 
 func TestPickemManagerLabelsDistinguishSharedNames(t *testing.T) {
-	t.Setenv("PICKEM_MANAGER_LABELS", `{"team-2":"Sam A","team-6":"Sam D"}`)
+	t.Setenv("PICKEM_MANAGER_LABELS", `{"team-2":"Sam A {surname}","team-6":"Sam D {surname}"}`)
 	cfg, _, err := finishConfigLoad(DefaultConfig(), true)
 	if err != nil {
 		t.Fatal(err)
@@ -454,9 +457,9 @@ func TestPickemManagerLabelsDistinguishSharedNames(t *testing.T) {
 	const orange = "sam-d@example.com"
 	const coManager = "sam-co@example.com"
 	state := svc.store.Snapshot()
-	state.Members[aqua] = Member{TeamID: "team-2", Name: "Sam", Email: aqua}
-	state.Members[orange] = Member{TeamID: "team-6", Name: "Sam", Email: orange}
-	state.Members[coManager] = Member{TeamID: "team-2", Role: "co", Name: "Sam", Email: coManager}
+	state.Members[aqua] = Member{TeamID: "team-2", Name: "Sam Rivera Gómez", Email: aqua}
+	state.Members[orange] = Member{TeamID: "team-6", Name: "Sam Rivera Gómez", Email: orange}
+	state.Members[coManager] = Member{TeamID: "team-2", Role: "co", Name: "Sam Rivera Gómez", Email: coManager}
 	now := svc.clock()
 	games := []GameInfo{{
 		ID: "game", Week: 1, Away: "BUF", Home: "MIA", Kickoff: now.Add(-time.Hour),
@@ -469,16 +472,19 @@ func TestPickemManagerLabelsDistinguishSharedNames(t *testing.T) {
 	_, standings := svc.pickemSeasonHighlights(state, games, now)
 	for _, ranks := range []map[string]pickemSeasonStanding{nil, standings} {
 		board := svc.pickemLeaderboard(state, games, games, now, ranks)
-		if len(board) != 2 || board[0].Name != "Sam D" || board[0].TrophyHref != TrophyManagerHref(orange) ||
-			board[1].Name != "Sam A" || board[1].TrophyHref != TrophyManagerHref(aqua) {
-			t.Fatalf("standings = %+v, want Sam D and Sam A linked to their own trophy cases", board)
+		if len(board) != 2 || board[0].Name != "Sam D Rivera Gómez" || board[0].TrophyHref != TrophyManagerHref(orange) ||
+			board[1].Name != "Sam A Rivera Gómez" || board[1].TrophyHref != TrophyManagerHref(aqua) {
+			t.Fatalf("standings = %+v, want both full names linked to their own trophy cases", board)
 		}
 	}
-	if names := svc.pickemNotEnteredNames(state); len(names) != 1 || names[0] != "Sam" {
+	if names := svc.pickemNotEnteredNames(state); len(names) != 1 || names[0] != "Sam Rivera Gómez" {
 		t.Errorf("co-manager entry = %v, want account display name", names)
 	}
-	if names := svc.trophyManagersFor(state).names; names[trophyManagerKey(aqua)] != "Sam A" ||
-		names[trophyManagerKey(orange)] != "Sam D" || names[trophyManagerKey(coManager)] != "Sam" {
+	if names := svc.trophyManagersFor(state).names; names[trophyManagerKey(aqua)] != "Sam A Rivera Gómez" ||
+		names[trophyManagerKey(orange)] != "Sam D Rivera Gómez" || names[trophyManagerKey(coManager)] != "Sam Rivera Gómez" {
 		t.Errorf("trophy names = %v, want separate labels for each manager", names)
+	}
+	if label := svc.pickemDisplayName(Member{TeamID: "team-2", Name: "Sam"}, aqua); label != "Sam A" {
+		t.Errorf("label with no saved surname = %q, want Sam A", label)
 	}
 }

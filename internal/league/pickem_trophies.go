@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Pick'em trophy computation. Every trophy comes from settled weeks only: a
@@ -402,12 +403,18 @@ func (s *Service) pickemSeasonHighlights(state PersistedState, allGames []GameIn
 }
 
 func (s *Service) pickemDisplayName(member Member, email string) string {
+	name := strings.TrimSpace(member.Name)
 	if member.Role == "" {
 		if label := strings.TrimSpace(s.cfg.PickemManagerLabels[member.TeamID]); label != "" {
+			if prefix, preserveSurname := strings.CutSuffix(label, " {surname}"); preserveSurname {
+				if surname := strings.IndexFunc(name, unicode.IsSpace); surname >= 0 {
+					return prefix + " " + strings.TrimSpace(name[surname:])
+				}
+				return prefix
+			}
 			return label
 		}
 	}
-	name := strings.TrimSpace(member.Name)
 	if name == "" {
 		name = strings.Split(email, "@")[0]
 	}
