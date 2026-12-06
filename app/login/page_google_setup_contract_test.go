@@ -162,6 +162,9 @@ func TestLoginGoogleControlStaysLiveAndAboveNoteWhenConfigured(t *testing.T) {
 	if !strings.Contains(html, `href="/auth/google/start?next=%2F" class="google-button"`) {
 		t.Fatalf("configured login console did not render a live google-button link: %s", html)
 	}
+	if !strings.Contains(html, `href="/auth/google/start?next=%2F" class="google-button" data-gosx-native`) {
+		t.Fatalf("configured login google-button must carry data-gosx-native so managed navigation never fetches the cross-origin OAuth redirect: %s", html)
+	}
 }
 
 // TestLoginUnconfiguredAlertNamesTheCommissionerWhenKnown (F10): the

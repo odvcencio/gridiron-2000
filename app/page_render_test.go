@@ -698,6 +698,9 @@ func TestHomepageActionCenterNavigationContract(t *testing.T) {
 			t.Errorf("action-center model omitted commissioner fragment %q", fragment)
 		}
 	}
+	if !strings.Contains(page, "ActionCenterNativeTask") || !strings.Contains(page, "data-gosx-native") {
+		t.Fatal("app/page.gsx must render ActionCenterNativeTask with data-gosx-native so managed navigation never intercepts /auth/ links")
+	}
 	if !strings.Contains(hq, `NativeNavigation: strings.HasPrefix(href, "/auth/")`) {
 		t.Fatal("action-center model does not classify OAuth hand-offs as native")
 	}

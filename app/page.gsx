@@ -179,6 +179,7 @@ func ActionCenterTask(props ActionCenterActionCard) Node {
 func ActionCenterNativeTask(props ActionCenterActionCard) Node {
 	return <a
 		href={props.Href}
+		data-gosx-native
 		class={"home-action-center__task home-action-center__task--" + props.Priority}
 		data-action-center-task={props.ID}
 		data-action-center-priority={props.Priority}

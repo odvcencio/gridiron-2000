@@ -311,7 +311,7 @@ func PrimaryNavigation(props PrimaryNavigationProps) Node {
 					</div>
 				</div>
 				<Link href="/settings" class="access-link">Notification settings</Link>
-				<form method="post" action="/auth/logout" data-gosx-managed="false">
+				<form method="post" action="/auth/logout" data-gosx-managed="false" data-gosx-native>
 					<input type="hidden" name="csrf_token" value={props.CSRFToken}></input>
 					<button class="access-link" type="submit">Sign out</button>
 				</form>

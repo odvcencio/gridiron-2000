@@ -107,7 +107,7 @@ func Page() Node {
 						</div>
 					</If>
 					<If cond={data.configured}>
-						<a href={data.oauth_start} class="google-button">
+						<a href={data.oauth_start} class="google-button" data-gosx-native>
 							<span class="google-mark" aria-hidden="true">G</span>
 							Continue with Google
 						</a>
@@ -172,7 +172,7 @@ func Page() Node {
 					<If cond={data.public_entry.is_commissioner}>
 						<a href={data.public_entry.commissioner_href} data-gosx-link class="button button--ghost">{data.public_entry.commissioner_label}</a>
 					</If>
-					<form method="post" action="/auth/logout" data-gosx-managed="false">
+					<form method="post" action="/auth/logout" data-gosx-managed="false" data-gosx-native>
 						<input type="hidden" name="csrf_token" value={csrf.token}></input>
 						<button type="submit" class="button button--ghost">Sign out</button>
 					</form>
