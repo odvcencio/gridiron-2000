@@ -79,8 +79,11 @@ var errPushOff = errors.New("push is not configured")
 // the app's strict CSP only a nonced inline script or something it loads
 // may run, so this lives beside the navigation runtime tag.
 const pushClientScript = `(function(){
-  if (!("serviceWorker" in navigator)) { return; }
-  navigator.serviceWorker.register("/sw.js").catch(function(){});
+  var swSupported = "serviceWorker" in navigator;
+  var swErr = null;
+  var swRegPromise = swSupported
+    ? navigator.serviceWorker.register("/sw.js").catch(function(err){ swErr = err || new Error("service worker registration failed"); return null; })
+    : null;
   function say(text){
     var status = document.getElementById("push-status");
     if (status) { status.textContent = text; }
@@ -98,10 +101,14 @@ const pushClientScript = `(function(){
     var field = form.querySelector("input[name=subscription]");
     if (!field || field.value) { return; }
     ev.preventDefault();
-    if (!("PushManager" in window) || !("Notification" in window)) { say("This browser does not support push notifications."); return; }
+    if (!swSupported || !("PushManager" in window) || !("Notification" in window)) { say("This browser does not support push notifications."); return; }
+    if (swErr) { say("Could not turn on push: " + ((swErr && swErr.message) || swErr)); return; }
     Notification.requestPermission().then(function(permission){
       if (permission !== "granted") { say("Notifications are blocked for this site. Allow them in the browser and try again."); return null; }
-      return navigator.serviceWorker.ready.then(function(reg){
+      return Promise.resolve(swRegPromise).then(function(reg){
+        if (!reg) { throw swErr || new Error("service worker is unavailable"); }
+        return navigator.serviceWorker.ready;
+      }).then(function(reg){
         return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: toKey(form.getAttribute("data-push-key") || "") });
       }).then(function(sub){
         field.value = JSON.stringify(sub);

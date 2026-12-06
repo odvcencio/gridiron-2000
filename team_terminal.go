@@ -4,7 +4,7 @@ package main
 // disclosures and scroll position survive refreshes for the same team and week.
 const teamTerminalScript = `(function(){
   var pending = new Map(), snapshots = new WeakMap(), drafts = new WeakSet();
-  var rosterRegions = ".team-lineup-sync, #players-pool-region, #waivers[data-gosx-region]";
+  var rosterRegions = ".team-lineup-sync, #players-pool-region, #waivers[data-gosx-region], #trades-live-region, #activity-feed-region, #locker-board-region, .wire-feed[data-gosx-region], .admin-attention-region[data-gosx-region], .commissioner-hq__fleet-region[data-gosx-region]";
   var pointer = null;
   function isTeam(target){
     return target && target.classList && target.classList.contains("team-lineup-sync");
@@ -21,7 +21,7 @@ const teamTerminalScript = `(function(){
     if (pointer && target.contains(pointer)) { return true; }
     var active = document.activeElement;
     if (active && target.contains(active) && active.matches("input, select, textarea, button")) { return true; }
-    if (target.querySelector(".lineup-move-disclosure[open], .action-confirmation[open], .pool-filter-disclosure[open]")) { return true; }
+    if (target.querySelector(".lineup-move-disclosure[open], .action-confirmation[open], .pool-filter-disclosure[open], .stat-tip[open], .pool-legend[open], .trade-counter-details[open], .wire-more[open], .commissioner-hq__draft-night[open], .commissioner-hq__build[open]")) { return true; }
     return Array.from(target.querySelectorAll("form")).some(function(form){ return drafts.has(form); });
   }
   function install(){
@@ -56,6 +56,7 @@ const teamTerminalScript = `(function(){
   document.addEventListener("toggle", flush, true);
   document.addEventListener("change", function(event){
     var form = event.target && event.target.closest && event.target.closest("form");
+    if (form && form.matches && form.matches("form.pool-search-bar")) { return; }
     if (form && form.closest(rosterRegions) && !form.closest("details")) { drafts.add(form); }
   });
   document.addEventListener("submit", function(event){

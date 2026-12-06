@@ -169,10 +169,16 @@ func init() {
 				data["has_notice"] = true
 				data["notice"] = notice
 			}
-			if view, ok := ctx.ActionState("locker-post"); ok {
-				if message := view.Error("body"); message != "" {
-					data["has_locker_error"] = true
-					data["locker_error"] = message
+			for _, name := range []string{"locker-post", "locker-react"} {
+				if view, ok := ctx.ActionState(name); ok && !view.OK() {
+					message := view.Error("body")
+					if message == "" {
+						message = view.Message()
+					}
+					if message != "" {
+						data["has_locker_error"] = true
+						data["locker_error"] = message
+					}
 				}
 			}
 			// locker-remove's own error (J6 F26, 2026-09-04 audit) used

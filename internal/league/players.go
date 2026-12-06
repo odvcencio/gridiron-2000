@@ -756,7 +756,7 @@ func (s *Service) playersData(r *http.Request, includePoolRows bool) map[string]
 		"query":              rawQuery,
 		"has_query":          rawQuery != "",
 		"clear_query_href":   playersAvailHref(pos, "", availRaw, sortMode),
-		"clear_all_href":     playersAvailHref("", "", availRaw, sortMode),
+		"clear_all_href":     playersAvailHref("", "", "", sortMode),
 		"avail":              avail,
 		"avail_free_href":    playersAvailHref(pos, rawQuery, "free", sortMode),
 		"avail_all_href":     playersAvailHref(pos, rawQuery, "all", sortMode),

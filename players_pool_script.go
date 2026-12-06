@@ -8,9 +8,26 @@ const playersPoolScript = `(function(){
   var timer = null;
   var activeController = null;
   var requestSeq = 0;
+  var rebindTimer = null;
+  var pendingRebinds = [];
 
   function poolRegion(){
     return document.getElementById("players-pool-region");
+  }
+
+  function flushRebinds(){
+    if (rebindTimer) {
+      clearTimeout(rebindTimer);
+      rebindTimer = null;
+    }
+    var list = pendingRebinds;
+    pendingRebinds = [];
+    var regions = window.__gosx && window.__gosx.regions;
+    if (!regions || typeof regions.mount !== "function") return;
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      if (el && el.isConnected) regions.mount(el);
+    }
   }
 
   function buildFragmentURL(kind, search){
@@ -112,7 +129,7 @@ const playersPoolScript = `(function(){
     }
   }
 
-  function rebindRegion(el, nextURL){
+  function scheduleRegionRebind(el, nextURL){
     if (!el || !nextURL) return;
     if (el.getAttribute("data-gosx-region-url") === nextURL) return;
     var regions = window.__gosx && window.__gosx.regions;
@@ -120,9 +137,9 @@ const playersPoolScript = `(function(){
       regions.dispose(el);
     }
     el.setAttribute("data-gosx-region-url", nextURL);
-    if (regions && typeof regions.mount === "function") {
-      regions.mount(el);
-    }
+    if (pendingRebinds.indexOf(el) < 0) pendingRebinds.push(el);
+    if (rebindTimer) clearTimeout(rebindTimer);
+    rebindTimer = setTimeout(flushRebinds, 4000);
   }
 
   function loadPool(pageHref, opts){
@@ -154,7 +171,11 @@ const playersPoolScript = `(function(){
     if (activeController) fetchOpts.signal = activeController.signal;
 
     fetch(fragmentURL, fetchOpts).then(function(resp){
-      if (!resp.ok) throw new Error("pool fragment " + resp.status);
+      if (!resp.ok || resp.redirected) {
+        var err = new Error("pool fragment " + resp.status);
+        err.status = resp.status;
+        throw err;
+      }
       return resp.text();
     }).then(function(markup){
       if (seq !== requestSeq) return;
@@ -163,7 +184,11 @@ const playersPoolScript = `(function(){
       if (!currentRegion || !currentResults) return;
       var doc = new DOMParser().parseFromString(markup, "text/html");
       var incomingResults = doc.getElementById("players-pool-results");
-      if (!incomingResults) return;
+      if (!incomingResults) {
+        currentResults.classList.remove("is-loading");
+        if (opts.fallbackNavigate) window.location.assign(parsed.pathname + parsed.search);
+        return;
+      }
 
       var scrollX = window.scrollX;
       var scrollY = window.scrollY;
@@ -177,13 +202,18 @@ const playersPoolScript = `(function(){
       if (opts.syncInput && form && incomingForm) {
         var input = form.querySelector("#players-search");
         var incomingInput = incomingForm.querySelector("#players-search");
-        if (input && incomingInput) input.value = incomingInput.value || "";
+        if (input && incomingInput) {
+          input.value = incomingInput.value || "";
+          if (opts.focusSearch) {
+            try { input.focus({preventScroll: true}); } catch (_) { input.focus(); }
+          }
+        }
       }
       syncFilters(currentRegion, doc, !!opts.closeDisclosure);
 
-      rebindRegion(currentRegion, fragmentURL);
+      scheduleRegionRebind(currentRegion, fragmentURL);
       var waivers = document.getElementById("waivers");
-      if (waivers) rebindRegion(waivers, waiverURL);
+      if (waivers) scheduleRegionRebind(waivers, waiverURL);
 
       var nextPageURL = parsed.pathname + parsed.search;
       if (window.location.pathname + window.location.search !== nextPageURL) {
@@ -199,6 +229,9 @@ const playersPoolScript = `(function(){
       if (err && err.name === "AbortError") return;
       var currentResults = document.getElementById("players-pool-results");
       if (currentResults) currentResults.classList.remove("is-loading");
+      if (opts.fallbackNavigate || (err && (err.status === 401 || err.status === 403))) {
+        window.location.assign(parsed.pathname + parsed.search);
+      }
     });
     return true;
   }
@@ -211,7 +244,7 @@ const playersPoolScript = `(function(){
     if (timer) clearTimeout(timer);
     timer = setTimeout(function(){
       timer = null;
-      loadPool(buildSearchPageURL(form), {syncInput: false, closeDisclosure: false, scrollToRail: false});
+      loadPool(buildSearchPageURL(form), {syncInput: false, closeDisclosure: false, scrollToRail: false, fallbackNavigate: false});
     }, 220);
   });
 
@@ -225,11 +258,16 @@ const playersPoolScript = `(function(){
       clearTimeout(timer);
       timer = null;
     }
-    loadPool(buildSearchPageURL(form), {syncInput: false, closeDisclosure: false, scrollToRail: false});
+    loadPool(buildSearchPageURL(form), {syncInput: false, closeDisclosure: false, scrollToRail: false, fallbackNavigate: true});
   }, true);
 
   document.addEventListener("click", function(event){
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    var refreshBtn = event.target && event.target.closest && event.target.closest('[data-gosx-set="$players.state.refresh"]');
+    if (refreshBtn && pendingRebinds.length) {
+      flushRebinds();
+      return;
+    }
     var anchor = event.target && event.target.closest && event.target.closest("a[href]");
     if (!anchor) return;
     var region = poolRegion();
@@ -248,8 +286,25 @@ const playersPoolScript = `(function(){
     }
     loadPool(href, {
       syncInput: isClear || isFilter || isPage,
+      focusSearch: anchor.classList.contains("pool-search-clear"),
       closeDisclosure: isFilter,
-      scrollToRail: isPage
+      scrollToRail: isPage,
+      fallbackNavigate: true
     });
   }, true);
+
+  document.addEventListener("gosx:hub:event", function(event){
+    var name = event && event.detail && event.detail.event;
+    if (name === "roster:changed" && pendingRebinds.length) {
+      flushRebinds();
+    }
+  });
+
+  document.addEventListener("gosx:navigate", function(){
+    if (rebindTimer) {
+      clearTimeout(rebindTimer);
+      rebindTimer = null;
+    }
+    pendingRebinds = [];
+  });
 })();`

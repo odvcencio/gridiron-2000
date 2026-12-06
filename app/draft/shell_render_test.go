@@ -324,7 +324,7 @@ func TestDraftShellFallbackModeRestoresRegionRefetchFixtureProcess(t *testing.T)
 		`data-draft-live-mode="fallback"`,
 		`data-gosx-region-url="/draft/fragment/command"`,
 		`data-gosx-region-signal="$draft.state.refresh"`,
-		`data-gosx-region-on="draft:pick draft:undo draft:clock draft:state"`,
+		`data-gosx-region-on="draft:pick draft:undo draft:clock draft:seat draft:state"`,
 		`data-gosx-region-url="/draft/fragment/queue"`,
 		`data-gosx-region-on="draft:pick draft:undo draft:state draft:seat"`,
 	} {

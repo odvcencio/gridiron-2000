@@ -1918,7 +1918,7 @@ func TestRosterCorrectionMarkupContract(t *testing.T) {
 	markup := string(source)
 	for _, want := range []string{
 		// Team select: a plain GET form, no JavaScript required.
-		`<form method="get" action="/admin" class="clock-controls">`,
+		`<form method="get" action="/admin#roster-correction" class="clock-controls">`,
 		`name="correction_team"`,
 		// Drop select: disabled binds straight to the option's own
 		// disabled flag; the lock reason is folded into that same
@@ -1926,7 +1926,7 @@ func TestRosterCorrectionMarkupContract(t *testing.T) {
 		// carries it) since an individual <option> has no separate
 		// element to hold an adjacent reason.
 		`<select id="admin-roster-correction-drop" name="drop_id">`,
-		`<option value={opt.id} disabled={opt.disabled}>{opt.label}</option>`,
+		`<option value={opt.id} selected={opt.selected} disabled={opt.disabled}>{opt.label}</option>`,
 		// Add select: filterable by position through a second plain GET
 		// form, not client-side script.
 		`name="correction_pos"`,

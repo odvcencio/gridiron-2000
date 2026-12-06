@@ -98,10 +98,16 @@ func init() {
 			}
 			data["has_settings_error"] = false
 			data["settings_error"] = ""
-			if view, ok := ctx.ActionState("notification-set"); ok {
-				if message := view.Error("settings"); message != "" {
-					data["has_settings_error"] = true
-					data["settings_error"] = message
+			for _, name := range []string{"notification-set", "density-set", "push-subscribe", "push-unsubscribe"} {
+				if view, ok := ctx.ActionState(name); ok && !view.OK() {
+					message := view.Error("settings")
+					if message == "" {
+						message = view.Message()
+					}
+					if message != "" {
+						data["has_settings_error"] = true
+						data["settings_error"] = message
+					}
 				}
 			}
 			data["density_action"] = ctx.ActionPath("density-set")

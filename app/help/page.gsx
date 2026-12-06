@@ -12,6 +12,9 @@ func Page() Node {
 					<label for="help-query">Search help</label>
 					<div class="help-search__row">
 						<input id="help-query" name="q" type="search" value={data.query} placeholder="Try: waiver budget, draft queue" autocomplete="off"></input>
+						<If cond={data.has_query}>
+							<a class="button button--ghost" href="/help" data-gosx-link>Clear</a>
+						</If>
 						<button class="button button--primary" type="submit">Search</button>
 					</div>
 				</form>
@@ -36,7 +39,10 @@ func Page() Node {
 		<section class="guide-section guide-section--accent" id="search-results" aria-labelledby="search-results-heading">
 			<header class="guide-section__heading">
 				<span class="section-index">01 // SEARCH</span>
-				<h2 id="search-results-heading">{data.query}</h2>
+				<h2 id="search-results-heading">
+					<If cond={data.has_query}>{data.query}</If>
+					<If cond={data.has_query == false}>Search answers</If>
+				</h2>
 				<If cond={data.has_query == false}><p>Search by a question, a word from the app, or a word from another fantasy app.</p></If>
 			</header>
 			<If cond={data.has_query && data.has_results}>
@@ -53,7 +59,7 @@ func Page() Node {
 				</div>
 			</If>
 			<If cond={data.has_query && data.has_results == false}>
-				<div class="guide-callout guide-callout--alert" role="status"><strong>No matching topic.</strong> Try a canonical noun such as team, Big Board, waiver, trade, Pick'em, or live data. The underlying league state is unchanged.</div>
+				<div class="guide-callout guide-callout--alert" role="status"><strong>No matching topic.</strong> Try a canonical noun such as team, Big Board, waiver, trade, Pick'em, or live data. The underlying league state is unchanged. <a class="access-link" href="/help" data-gosx-link>Clear search</a></div>
 			</If>
 			<If cond={data.has_query == false}>
 				<div class="guide-callout" role="note"><strong>Recovery rule:</strong> if the answer depends on a date, rule, role, deadline, score, or data source, the current league page wins. This corpus explains the decision and links back to the owning route.</div>

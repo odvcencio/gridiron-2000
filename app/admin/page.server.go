@@ -327,7 +327,7 @@ func init() {
 					}
 				}
 			}
-			for _, name := range []string{"invite-add", "invite-send", "invite-remove", "seat-release", "co-detach", "team-rename", "avatar-reset", "draft-start", "draft-reschedule", "draft-reset", "draft-undo", "league-reset", "seat-trim", "order-randomize", "clock-pause", "clock-resume", "clock-force-autopick", "clock-extend", "clock-set-duration", "clock-set-autopick", "roster-shape-apply", "roster-ir-apply", "roster-shape-reset", "announcement-post", "announcement-delete", "schedule-generate", "schedule-regenerate", "close-week-ready", "close-week-force", "run-waivers", "playoff-preview", "playoff-publish", "playoff-advance", "playoff-correct", "roster-correction"} {
+			for _, name := range []string{"invite-add", "invite-send", "invite-remove", "seat-release", "co-detach", "team-rename", "avatar-reset", "draft-start", "draft-reschedule", "draft-reset", "draft-undo", "league-reset", "seat-trim", "order-randomize", "clock-pause", "clock-resume", "clock-force-autopick", "clock-extend", "clock-set-duration", "clock-set-autopick", "roster-shape-apply", "roster-ir-apply", "roster-shape-reset", "announcement-post", "announcement-delete", "schedule-generate", "schedule-regenerate", "close-week-ready", "close-week-force", "finalstats-reopen", "run-waivers", "playoff-preview", "playoff-publish", "playoff-advance", "playoff-correct", "roster-correction"} {
 				if view, ok := ctx.ActionState(name); ok {
 					if message := view.Error("admin"); message != "" {
 						data["has_admin_error"] = true
@@ -356,6 +356,22 @@ func init() {
 				}
 			}
 			data["roster_correction_form"] = rosterCorrectionForm
+			if rc, ok := data["roster_correction"].(map[string]any); ok {
+				dropID, _ := rosterCorrectionForm["drop_id"].(string)
+				if opts, ok := rc["drop_options"].([]map[string]any); ok {
+					for _, opt := range opts {
+						id, _ := opt["id"].(string)
+						opt["selected"] = dropID != "" && id == dropID
+					}
+				}
+				addID, _ := rosterCorrectionForm["add_id"].(string)
+				if opts, ok := rc["add_options"].([]map[string]any); ok {
+					for _, opt := range opts {
+						id, _ := opt["id"].(string)
+						opt["selected"] = addID != "" && id == addID
+					}
+				}
+			}
 			generation := map[string]any{"weeks": "14", "start_week": "1", "seed": ""}
 			if view, ok := ctx.ActionState("schedule-generate"); ok {
 				generation["weeks"] = view.Value("weeks")

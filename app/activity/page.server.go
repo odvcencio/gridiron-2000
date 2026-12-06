@@ -1,11 +1,14 @@
 package activity
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"log"
 	"net/http"
 	"net/url"
 	"strconv"
 
+	matchupspage "gridiron-2000/app/matchups"
 	"gridiron-2000/internal/league"
 	"m31labs.dev/gosx/route"
 	"m31labs.dev/gosx/server"
@@ -72,6 +75,7 @@ type ActivityRow struct {
 	TeamCode    string
 	HasTeamCode bool
 	Action      string
+	ID          string
 	Player      string
 	// ActorClass is "" for an ordinary team roster move and "COMMISSIONER"
 	// for a wave-2 commissioner-console audit row — the distinct actor
@@ -85,6 +89,7 @@ type ActivityRow struct {
 // ActivityRow values for Page()'s own Each loop.
 func activityRows(raw []map[string]any) []ActivityRow {
 	out := make([]ActivityRow, 0, len(raw))
+	seen := make(map[string]int, len(raw))
 	for _, row := range raw {
 		time, _ := row["time"].(string)
 		timeISO, _ := row["time_iso"].(string)
@@ -96,8 +101,15 @@ func activityRows(raw []map[string]any) []ActivityRow {
 		action, _ := row["action"].(string)
 		player, _ := row["player"].(string)
 		actorClass, _ := row["actor_class"].(string)
+		sum := sha256.Sum256([]byte(timeISO + "|" + time + "|" + team + "|" + action + "|" + player + "|" + actorClass))
+		baseID := "activity-" + hex.EncodeToString(sum[:6])
+		seen[baseID]++
+		rowID := baseID
+		if seen[baseID] > 1 {
+			rowID = baseID + "-" + strconv.Itoa(seen[baseID])
+		}
 		out = append(out, ActivityRow{
-			Time: time, TimeISO: timeISO, TimeRelative: timeRelative, Team: team,
+			ID: rowID, Time: time, TimeISO: timeISO, TimeRelative: timeRelative, Team: team,
 			TeamName: teamName, TeamCode: teamCode, HasTeamCode: hasTeamCode,
 			Action: action, Player: player,
 			ActorClass: actorClass,
@@ -111,6 +123,7 @@ func init() {
 		Load: func(ctx *route.RouteContext, page route.FilePage) (any, error) {
 			ctx.NoStore()
 			ctx.Runtime().EnableBootstrap()
+			ctx.Runtime().BindHub(matchupspage.ScoresLiveHubName, matchupspage.RosterLiveBindingPath(league.Default().RosterCommitVersion()), nil)
 			data := league.Default().ActivityDataReadOnly(ctx.Request)
 			data["activity_fragment_url"] = activityFragmentURL(ctx.Request)
 			data["activity_fragment_interval"] = activityRegionInterval

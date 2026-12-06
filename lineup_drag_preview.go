@@ -44,7 +44,10 @@ const lineupDragPreviewScript = `(function(){
   document.addEventListener("pointermove", function(ev){
     if (!source) { return; }
     var root = source.closest("[data-gosx-transfer]");
-    if (!root || !root.classList.contains("gosx-transfer--active")) { return; }
+    if (!root || !root.classList.contains("gosx-transfer--active")) {
+      if (ghost) { clear(); }
+      return;
+    }
     if (!ghost) {
       ghost = document.createElement("div");
       ghost.className = "lineup-drag-ghost";
@@ -59,5 +62,9 @@ const lineupDragPreviewScript = `(function(){
   }, true);
   document.addEventListener("pointerup", clear, true);
   document.addEventListener("pointercancel", clear, true);
+  document.addEventListener("lostpointercapture", clear, true);
   document.addEventListener("keydown", function(ev){ if (ev.key === "Escape") { clear(); } }, true);
+  window.addEventListener("blur", clear);
+  document.addEventListener("visibilitychange", function(){ if (document.hidden) { clear(); } });
+  document.addEventListener("gosx:navigate", clear);
 })();`

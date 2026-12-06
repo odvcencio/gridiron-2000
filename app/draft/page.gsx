@@ -1028,8 +1028,9 @@ type TapePick struct {
 	// dropped to close it (page.server.go builds whichever applies).
 	// Open, when true, is the signal DraftPickDetail renders its own
 	// inline DraftPickDetailBody for THIS row and marks it aria-current.
-	Open bool
-	Href string
+	Open           bool
+	Href           string
+	PlayerCardHref string
 }
 
 // TapeRound groups one round's made picks, newest pick first.
@@ -1823,7 +1824,7 @@ func DraftCommissionerDrawer(props DraftCommandBarProps) Node {
 					</div>
 					<form method="post" action={props.Actions.clock_duration} data-gosx-managed="true" data-gosx-action-signal="$draft.state.refresh">
 						<input type="hidden" name="csrf_token" value={props.CSRF}></input>
-						<input class="scoring-input" type="number" name="seconds" placeholder="120" min="10" max="600"></input>
+						<input class="scoring-input" type="number" name="seconds" aria-label="Custom pick clock duration in seconds" placeholder="120" min="10" max="600"></input>
 						<button class="button button--compact" type="submit">Set duration</button>
 					</form>
 					<details class="draft-destructive-control">
@@ -2075,6 +2076,10 @@ func DraftPickBar(props DraftAvailableProps) Node {
 					<input type="hidden" name="csrf_token" value={props.CSRF}></input>
 					<input type="hidden" name="team_id" value={props.Data.viewer.team_id}></input>
 					<input type="hidden" name="player_id" value={props.Data.next_queued.id}></input>
+					<input type="hidden" name="pos" value={props.Data.pool_position}></input>
+					<input type="hidden" name="q" value={props.Data.pool_query}></input>
+					<input type="hidden" name="page" value={props.Data.pool_page}></input>
+					<input type="hidden" name="sort" value={props.Data.pool_sort}></input>
 					<button class="btn btn-primary" type="submit">Draft</button>
 				</form>
 			</If>
@@ -2153,8 +2158,11 @@ func DraftAvailableHead(props DraftAvailableHeadProps) Node {
 			<If cond={props.Position != ""}>
 				<input type="hidden" name="pos" value={props.Position}></input>
 			</If>
-			<If cond={props.Sort != "" && props.Sort != "adp"}>
+			<If cond={props.Sort != ""}>
 				<input type="hidden" name="sort" value={props.Sort}></input>
+			</If>
+			<If cond={props.Query != ""}>
+				<a class="filter-button" href={props.RoomPath} data-gosx-link>Clear</a>
 			</If>
 			<button class="filter-button" type="submit">Search</button>
 		</form>
@@ -2166,7 +2174,7 @@ func DraftAvailableHead(props DraftAvailableHeadProps) Node {
 		<div class="draft-available-head__sort" role="group" aria-label="Sort the pool">
 			<span class="idx">SORT</span>
 			<Each of={props.SortOptions} as="option">
-				<a href={option.href} class="chip chip--sort" aria-pressed={option.active}>{option.label}</a>
+				<a href={option.href} class="chip chip--sort" data-gosx-link aria-pressed={option.active}>{option.label}</a>
 			</Each>
 		</div>
 		<details class="pool-legend">
@@ -2343,6 +2351,7 @@ func DraftAvailable(props DraftAvailableProps) Node {
 			<div class="empty-tape">
 				<strong>NO PLAYERS MATCH</strong>
 				<p>Try a different position filter or clear your search.</p>
+				<a class="filter-button" href={props.Data.room_path} data-gosx-link>Reset filters</a>
 			</div>
 		</If>
 		<nav class="pool-pagination" aria-label="Draft pool pages">
@@ -2398,7 +2407,7 @@ func DraftMyTeam(props DraftMyTeamProps) Node {
 				    all. Gated on queue_taken_count (internal/league.
 				    draftData) so it disappears once nothing is left to
 				    clear. */}
-				<If cond={props.Data.queue_taken_count > 0}>
+				<If cond={props.Data.practice.active == false && props.Data.queue_taken_count > 0}>
 					<form method="post" action={props.QueueClearDraftedAction} data-gosx-managed="true">
 						<input type="hidden" name="csrf_token" value={props.CSRF}></input>
 						<input type="hidden" name="pos" value={props.Data.pool_position}></input>
@@ -2658,7 +2667,9 @@ func DraftHistoryHead(props DraftHistoryHeadProps) Node {
 				<a class="segment__option" href={props.BoardHref} data-gosx-link aria-current={props.ShowBoard}>Draft grid</a>
 				<a class="segment__option" href={props.TeamsHref} data-gosx-link aria-current={props.ShowTeams}>Teams</a>
 			</nav>
-			<a class="btn btn-sm draft-history__jump" href="#tape-latest">↓ Latest</a>
+			<If cond={props.ShowTape}>
+				<a class="btn btn-sm draft-history__jump" href="#tape-latest">↓ Latest</a>
+			</If>
 		</div>
 		<If cond={props.ShowTape}>
 			<div class="draft-history-filters" role="radiogroup" aria-label="Filter the tape">
@@ -2787,7 +2798,7 @@ func DraftPickDetailBody(props TapePick) Node {
 				<span class={"chip pos-" + teamPick.Position}>{teamPick.PlayerName}</span>
 			</Each>
 		</div>
-		<a class="btn btn-sm" href={"/players?q=" + props.PlayerName}>Player card →</a>
+		<a class="btn btn-sm" href={props.PlayerCardHref} data-gosx-link>Player card →</a>
 	</>
 }
 
@@ -3353,7 +3364,7 @@ func Page() Node {
 					<DraftPracticeStrip {...data.command}></DraftPracticeStrip>
 				</div>
 			</If>
-			<div data-gosx-region data-gosx-region-url={data.fragment_base + "/command"} data-gosx-region-signal="$draft.state.refresh" data-gosx-region-on="draft:pick draft:undo draft:clock draft:state" data-gosx-region-interval={data.region_interval}>
+			<div data-gosx-region data-gosx-region-url={data.fragment_base + "/command"} data-gosx-region-signal="$draft.state.refresh" data-gosx-region-on="draft:pick draft:undo draft:clock draft:seat draft:state" data-gosx-region-interval={data.region_interval}>
 				<DraftCommandHeader {...data.command}></DraftCommandHeader>
 			</div>
 		</header>

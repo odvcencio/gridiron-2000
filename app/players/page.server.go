@@ -188,7 +188,7 @@ func init() {
 			}
 			data["has_players_error"] = false
 			data["players_error"] = ""
-			for _, name := range []string{"player-add", "player-drop", "claim-file"} {
+			for _, name := range []string{"player-add", "player-drop", "claim-file", "watch-toggle"} {
 				if view, ok := ctx.ActionState(name); ok {
 					if message := view.Error("player_id"); message != "" {
 						data["has_players_error"] = true

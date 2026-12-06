@@ -38,7 +38,7 @@ type SignalCardProps struct {
 // the footer's source span carry no CSS truncation to retire (flex-wrap,
 // already flows), so this is a documented exception, not a regression.
 component SignalCard(props: SignalCardProps) {
-	return <article class={"wire-event wire-event--" + props.Category} data-wire-event={props.ID} data-wire-category={props.Category}>
+	return <article class={"wire-event wire-event--" + props.Category} id={"wire-" + props.ID} data-wire-event={props.ID} data-wire-category={props.Category}>
 		<header>
 			<div class="wire-event__heading">
 				<If cond={props.HasLabel}>

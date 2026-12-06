@@ -47,11 +47,14 @@ func TestActivityFragmentContract(t *testing.T) {
 		`data-gosx-region-interval={data.activity_fragment_interval}`,
 		`data-gosx-region-signal="$players.state.refresh"`,
 		`func ActivityRegion() Node`,
-		`name="team"`, `name="q"`, `name="page"`,
+		`name="team"`, `name="q"`,
 	} {
 		if !strings.Contains(pageSource, want) {
 			t.Errorf("Activity page missing synchronization contract %q", want)
 		}
+	}
+	if strings.Contains(pageSource, `name="page"`) {
+		t.Error("Activity filter form must reset to page 1 rather than carrying a stale hidden page input")
 	}
 	server, err := os.ReadFile("page.server.go")
 	if err != nil {

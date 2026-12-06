@@ -183,7 +183,7 @@ func TestTradeOutboxAndPendingReviewBranchOnVetoMode(t *testing.T) {
 		t.Fatalf(`"Waiting for the commissioner's review ·" appears %d times, want 2 (outbox and pending review)`, commissionerCopyCount)
 	}
 	voteGuardCount := strings.Count(markup, `<If cond={data.veto_mode != "commissioner"}>`)
-	if voteGuardCount != 2 {
-		t.Fatalf(`veto_mode != "commissioner" guard appears %d times, want 2 (outbox and pending review)`, voteGuardCount)
+	if voteGuardCount != 3 {
+		t.Fatalf(`veto_mode != "commissioner" guard appears %d times, want 3 (outbox, pending review, and commissioner review)`, voteGuardCount)
 	}
 }

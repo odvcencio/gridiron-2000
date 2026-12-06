@@ -128,7 +128,7 @@ component CatalogItem(props: TrophyCatalogItem) {
 }
 
 func Page() Node {
-	return <main class="page pickem-page trophies-page" id="main-content">
+	return <main class="page pickem-page trophies-page" id="main-content" data-gosx-revalidate-interval="10s" data-gosx-revalidate-src="/api/league/matchups-version">
 		<section class="draft-masthead">
 			<div class="draft-masthead__copy">
 				<span class="signal-label">

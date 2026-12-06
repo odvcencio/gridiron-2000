@@ -16,7 +16,7 @@ package activity
 // not a postseason status card; /matchups already carries that context
 // as its own primary subject.
 func Page() Node {
-	return <main class="page board-page activity-page" id="main-content">
+	return <main class="page board-page activity-page" id="main-content" data-gosx-revalidate-interval="4s" data-gosx-revalidate-src="/api/league/matchups-version">
 		<section class="draft-masthead">
 			<div class="draft-masthead__copy">
 				<span class="signal-label">
@@ -42,6 +42,7 @@ func Page() Node {
 			data-gosx-region-url={data.activity_fragment_url}
 			data-gosx-region-interval={data.activity_fragment_interval}
 			data-gosx-region-signal="$players.state.refresh"
+			data-gosx-region-on="roster:changed"
 			aria-label="Authoritative transaction Activity"
 		>
 		<ActivityRegion></ActivityRegion>
@@ -107,9 +108,6 @@ func ActivityRegion() Node {
 			</select>
 			<label class="mono" for="activity-search">SEARCH //</label>
 			<input id="activity-search" type="search" name="q" value={data.query} placeholder="Keyword" inputmode="search" enterkeyhint="search" autocomplete="off"></input>
-			<If cond={data.page > 1}>
-				<input type="hidden" name="page" value={data.page}></input>
-			</If>
 			<button class="filter-button" type="submit">Filter</button>
 			<If cond={data.has_filters}>
 				<a class="filter-button" href="/activity" data-gosx-link>Clear</a>
@@ -151,7 +149,7 @@ func ActivityRegion() Node {
 		</If>
 		<div class="activity-feed">
 			<Each of={data.transactions} as="move">
-				<div class="activity-item" data-actor-class={move.ActorClass}>
+				<div class="activity-item" id={move.ID} data-actor-class={move.ActorClass}>
 					<If cond={move.TimeISO != ""}>
 						<time class="mono" datetime={move.TimeISO}>{move.Time}<If cond={move.TimeRelative != ""}> · {move.TimeRelative}</If></time>
 					</If>

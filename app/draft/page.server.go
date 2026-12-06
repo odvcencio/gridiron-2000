@@ -454,8 +454,9 @@ type draftTapePickView struct {
 	// prior <details><summary data-gosx-set> row never actually opened.
 	// Open is true for exactly the one pick "?pick=" named, when that
 	// pick's row survived the tape's own newest-3-round cap.
-	Open bool
-	Href string
+	Open           bool
+	Href           string
+	PlayerCardHref string
 }
 
 type draftBestAvailableView struct {
@@ -587,7 +588,8 @@ func tapePickProps(pick league.TapePick) draftTapePickView {
 		TeamName: pick.TeamName, TeamAbbr: pick.TeamAbbr, TeamTone: pick.TeamTone, Manager: tapeRowManager(pick.TeamName, pick.Manager),
 		HasAvatarImage: pick.HasAvatarImage, AvatarImageURL: pick.AvatarImageURL,
 		PlayerID: pick.PlayerID, PlayerName: pick.PlayerName, Position: pick.Position, NFLTeam: pick.NFLTeam,
-		MadeBy: pick.MadeBy, AttributionLine: pick.AttributionLine, IsAuto: pick.IsAuto, IsCommissioner: pick.IsCommissioner, Mine: pick.Mine,
+		PlayerCardHref: "/players?q=" + url.QueryEscape(pick.PlayerName) + "&avail=all",
+		MadeBy:         pick.MadeBy, AttributionLine: pick.AttributionLine, IsAuto: pick.IsAuto, IsCommissioner: pick.IsCommissioner, Mine: pick.Mine,
 		TimeToPickSec: pick.TimeToPickSec, TimeToPick: pick.TimeToPick,
 		HasValue: pick.HasValue, Value: pick.Value, ValueLabel: pick.ValueLabel, MadeAt: pick.MadeAt,
 	}
@@ -620,7 +622,7 @@ func bestAvailableProps(items []league.BestAvailablePick) []draftBestAvailableVi
 // rounds link all resolve through this one function, so the pool state
 // — and, for a row's own link, the open pick — travels with every one of
 // them, never silently dropped by a link built ad hoc.
-func draftHistoryHref(roomPath, view, pos, query string, page int, extra map[string]string) string {
+func draftHistoryHref(roomPath, view, pos, query string, page int, sort string, extra map[string]string) string {
 	values := url.Values{}
 	values.Set(draftHistoryViewQueryKey, view)
 	if pos != "" {
@@ -631,6 +633,9 @@ func draftHistoryHref(roomPath, view, pos, query string, page int, extra map[str
 	}
 	if page > 1 {
 		values.Set("page", strconv.Itoa(page))
+	}
+	if sort != "" {
+		values.Set("sort", sort)
 	}
 	for key, value := range extra {
 		if value != "" {
@@ -647,13 +652,13 @@ func draftHistoryHref(roomPath, view, pos, query string, page int, extra map[str
 // (fragment.go) hydrates the single "?pick="-named row after the fact —
 // so every row's own struct build stays O(1), not one Detail lookup per
 // row on every render regardless of whether a viewer ever opens it.
-func tapeRoundsProps(roomPath string, rounds []league.TapeRound, pos, query string, page int) []draftTapeRoundView {
+func tapeRoundsProps(roomPath string, rounds []league.TapeRound, pos, query string, page int, sort string) []draftTapeRoundView {
 	out := make([]draftTapeRoundView, 0, len(rounds))
 	for _, round := range rounds {
 		picks := make([]draftTapePickView, 0, len(round.Picks))
 		for _, pick := range round.Picks {
 			card := tapePickProps(pick)
-			card.Href = draftHistoryHref(roomPath, draftHistoryViewTape, pos, query, page, map[string]string{draftHistoryPickKey: strconv.Itoa(pick.Number)})
+			card.Href = draftHistoryHref(roomPath, draftHistoryViewTape, pos, query, page, sort, map[string]string{draftHistoryPickKey: strconv.Itoa(pick.Number)})
 			picks = append(picks, card)
 		}
 		roundKey := strconv.Itoa(round.Round)
@@ -833,7 +838,7 @@ func buildDraftHistoryView(data map[string]any, liveMode string) draftHistoryVie
 		// itself, once it knows whether this is a full render (Since < 0)
 		// or a "?since=" poll — see capTapeRounds' own doc comment for why
 		// the old unconditional cap here lost picks on a since-poll.
-		Rounds: tapeRoundsProps(draftRoomPath(data), history.Rounds, pos, query, page), Board: boardViewProps(history.Board), Teams: teamColumnsProps(history.Teams),
+		Rounds: tapeRoundsProps(draftRoomPath(data), history.Rounds, pos, query, page, stringField(data, "pool_sort_explicit")), Board: boardViewProps(history.Board), Teams: teamColumnsProps(history.Teams),
 		// Complete comes from data["draft"]["complete"] (the same signal
 		// draftRoomStatus/DraftCommandBar already read), not history.Complete:
 		// a fixture that never sets data["history"] (every non-league test
@@ -1097,6 +1102,20 @@ func draftSeatControlProps(raw []map[string]any) []DraftSeatControlCard {
 // rendered order and its own RK-cell/sort-chip display can never disagree.
 // request is nil-safe: a fixture test that builds viewData without a live
 // *http.Request still gets the roster-only default rather than a panic.
+func explicitDraftPoolSort(request *http.Request) string {
+	if request == nil || request.URL == nil {
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(request.URL.Query().Get("sort"))) {
+	case "adp":
+		return "adp"
+	case "house":
+		return "house"
+	default:
+		return ""
+	}
+}
+
 func resolveDraftPoolSort(request *http.Request) string {
 	return league.ResolveDraftPoolSort(request)
 }
@@ -1146,9 +1165,6 @@ func draftSortHref(data map[string]any, sort string) string {
 	if query := stringField(data, "pool_query"); query != "" {
 		values.Set("q", query)
 	}
-	if page := intField(data, "pool_page"); page > 1 {
-		values.Set("page", strconv.Itoa(page))
-	}
 	values.Set("sort", sort)
 	return draftRoomPath(data) + "?" + values.Encode()
 }
@@ -1176,6 +1192,9 @@ func draftAvailableRegionURL(data map[string]any) string {
 	values := url.Values{}
 	values.Set("pos", stringField(data, "pool_position"))
 	values.Set("q", stringField(data, "pool_query"))
+	if page := intField(data, "pool_page"); page > 1 {
+		values.Set("page", strconv.Itoa(page))
+	}
 	values.Set("sort", stringField(data, "pool_sort"))
 	return draftFragmentBase(data) + "/available?" + values.Encode()
 }
@@ -1300,6 +1319,7 @@ func prepareDraftData(data map[string]any, request *http.Request) map[string]any
 	// filtered/ordered by.
 	activeSort := resolveDraftPoolSort(request)
 	viewData["pool_sort"] = activeSort
+	viewData["pool_sort_explicit"] = explicitDraftPoolSort(request)
 	viewData["pool_position_chips"] = draftPositionChips(viewData)
 	viewData["pool_sort_options"] = draftSortOptions(viewData, activeSort)
 	// draft_available_region_url (Wave D, owner debrief 2026-09-06: "filtering
@@ -1526,9 +1546,18 @@ func init() {
 					}
 				}
 			}
-			for _, name := range []string{"make-pick", "draft-start", "clock-force-autopick", "clock-extend"} {
-				if view, ok := ctx.ActionState(name); ok {
-					if message := view.Error("player_id"); message != "" {
+			for _, name := range []string{
+				"make-pick", "draft-start", "clock-force-autopick", "clock-extend",
+				"clock-pause", "clock-resume", "clock-set-duration",
+				"queue-add", "queue-remove", "queue-clear-drafted", "queue-move",
+				"seat-autopick", "seat-ready",
+			} {
+				if view, ok := ctx.ActionState(name); ok && !view.OK() {
+					message := view.Error("player_id")
+					if message == "" {
+						message = view.Message()
+					}
+					if message != "" {
 						data["has_pick_error"] = true
 						data["pick_error"] = message
 					}

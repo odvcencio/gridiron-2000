@@ -419,7 +419,8 @@ func attachDraftFragmentView(data map[string]any, request *http.Request) map[str
 	pos := stringField(data, "pool_position")
 	poolQuery := stringField(data, "pool_query")
 	page := intField(data, "pool_page")
-	history.OlderHref = draftHistoryHref(draftRoomPath(data), draftHistoryViewTape, pos, poolQuery, page, map[string]string{draftHistoryRoundsKey: "all"})
+	sort := stringField(data, "pool_sort_explicit")
+	history.OlderHref = draftHistoryHref(draftRoomPath(data), draftHistoryViewTape, pos, poolQuery, page, sort, map[string]string{draftHistoryRoundsKey: "all"})
 
 	// Item 2 (2026-08-30 review): capTapeRounds runs here, not inside
 	// buildDraftHistoryView, and only for a full render (Since < 0) —
@@ -525,9 +526,9 @@ func attachDraftFragmentView(data map[string]any, request *http.Request) map[str
 	// review): the desktop segment's and the phone Picks/Teams tabs' own
 	// navigation targets, carrying the viewer's current pool q/pos/page
 	// so switching sub-views never resets a filtered/paged pool search.
-	data["history_tape_href"] = draftHistoryHref(draftRoomPath(data), draftHistoryViewTape, pos, poolQuery, page, nil)
-	data["history_board_href"] = draftHistoryHref(draftRoomPath(data), draftHistoryViewBoard, pos, poolQuery, page, nil)
-	data["history_teams_href"] = draftHistoryHref(draftRoomPath(data), draftHistoryViewTeams, pos, poolQuery, page, nil)
+	data["history_tape_href"] = draftHistoryHref(draftRoomPath(data), draftHistoryViewTape, pos, poolQuery, page, sort, nil)
+	data["history_board_href"] = draftHistoryHref(draftRoomPath(data), draftHistoryViewBoard, pos, poolQuery, page, sort, nil)
+	data["history_teams_href"] = draftHistoryHref(draftRoomPath(data), draftHistoryViewTeams, pos, poolQuery, page, sort, nil)
 	return data
 }
 
@@ -597,7 +598,12 @@ func attachDraftFragmentPick(data map[string]any, request *http.Request) map[str
 	pos := stringField(data, "pool_position")
 	poolQuery := stringField(data, "pool_query")
 	page := intField(data, "pool_page")
-	closeHref := draftHistoryHref(draftRoomPath(data), draftHistoryViewTape, pos, poolQuery, page, nil)
+	sort := stringField(data, "pool_sort_explicit")
+	closeExtra := map[string]string(nil)
+	if request != nil && request.URL != nil && strings.EqualFold(strings.TrimSpace(request.URL.Query().Get(draftHistoryRoundsKey)), "all") {
+		closeExtra = map[string]string{draftHistoryRoundsKey: "all"}
+	}
+	closeHref := draftHistoryHref(draftRoomPath(data), draftHistoryViewTape, pos, poolQuery, page, sort, closeExtra)
 	for ri := range history.Rounds {
 		for pi := range history.Rounds[ri].Picks {
 			if history.Rounds[ri].Picks[pi].Number != number {

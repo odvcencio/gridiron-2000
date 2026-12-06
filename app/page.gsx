@@ -330,7 +330,7 @@ component ActionCenterPanel(props: ActionCenterPanelProps) {
 						<span class="section-index">FIRST SESSION</span>
 						<h2 id="home-arrival-heading">Three things before kickoff</h2>
 					</div>
-					<a href="/arrival-strip/dismiss" data-gosx-link class="access-link" aria-label="Dismiss this strip">Dismiss</a>
+					<a href="/arrival-strip/dismiss" data-gosx-native class="access-link" aria-label="Dismiss this strip">Dismiss</a>
 				</header>
 				<ul class="arrival-strip__list">
 					<li><a href="/team" data-gosx-link>Set your lineup →</a></li>

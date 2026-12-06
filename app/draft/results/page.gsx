@@ -20,7 +20,7 @@ package results
 // eyebrow now names it, the same signal-mark/signal-label shape
 // /activity and /players already use for their own eyebrow line.
 func Page() Node {
-	return <main class="page results-page" id="main-content">
+	return <main class="page results-page" id="main-content" data-gosx-revalidate-interval="10s" data-gosx-revalidate-src="/api/league/matchups-version">
 		<header class="draft-masthead">
 			<div class="draft-masthead__copy">
 				<span class="signal-label">

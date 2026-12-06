@@ -50,7 +50,6 @@ func Page() Node {
 			<If cond={data.can_post}>
 				<form id="locker-post-form" method="post" action={data.locker_post_action} data-gosx-managed="true">
 					<input type="hidden" name="csrf_token" value={data.csrf_token}></input>
-					<If cond={data.page > 1}><input type="hidden" name="page" value={data.page}></input></If>
 					<label>
 						<span>What's on your mind?</span>
 						<textarea name="body" maxlength="1000" rows="4" placeholder="Talk trash, plan a trade, keep the league honest…" required="required"></textarea>
@@ -187,7 +186,7 @@ func LockerBoard() Node {
 							<input type="hidden" name="csrf_token" value={data.csrf_token}></input>
 							<input type="hidden" name="parent_id" value={post.ID}></input>
 							<If cond={data.page > 1}><input type="hidden" name="page" value={data.page}></input></If>
-							<textarea name="body" maxlength="1000" rows="2" placeholder="Reply…" required="required"></textarea>
+							<textarea name="body" maxlength="1000" rows="2" placeholder="Reply…" aria-label="Write a reply" required="required"></textarea>
 							<button class="filter-button" type="submit">Reply</button>
 						</form>
 					</If>

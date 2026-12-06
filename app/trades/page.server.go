@@ -2,6 +2,7 @@ package trades
 
 import (
 	"fmt"
+	matchupspage "gridiron-2000/app/matchups"
 	"gridiron-2000/internal/actionui"
 	"log"
 	"net/http"
@@ -237,6 +238,7 @@ func init() {
 		Load: func(ctx *route.RouteContext, page route.FilePage) (any, error) {
 			ctx.NoStore()
 			ctx.Runtime().EnableBootstrap()
+			ctx.Runtime().BindHub(matchupspage.ScoresLiveHubName, matchupspage.RosterLiveBindingPath(league.Default().RosterCommitVersion()), nil)
 			request := ctx.Request
 			if view, ok := ctx.ActionState("trade-propose"); ok && !view.OK() {
 				counterparty := view.Value("to_team_id")

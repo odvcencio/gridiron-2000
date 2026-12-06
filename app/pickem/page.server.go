@@ -47,11 +47,12 @@ type pickemGameRowView struct {
 	HasLeaguePicks bool
 	LeaguePickLead string
 	ShowSpreadLock bool
+	CanPick        bool
 }
 
 // pickemGameRowViews bakes the one request-scoped state every row needs
 // (the pickem-set action path, the CSRF token) into each game.
-func pickemGameRowViews(games []league.PickemGameRow, actionPath, csrfToken, sharedLock string) []pickemGameRowView {
+func pickemGameRowViews(games []league.PickemGameRow, actionPath, csrfToken, sharedLock string, canPick bool) []pickemGameRowView {
 	out := make([]pickemGameRowView, 0, len(games))
 	for _, game := range games {
 		out = append(out, pickemGameRowView{
@@ -62,6 +63,7 @@ func pickemGameRowViews(games []league.PickemGameRow, actionPath, csrfToken, sha
 			HasLeaguePicks: game.HasLeaguePicks,
 			LeaguePickLead: pickemLedgerLead(game),
 			ShowSpreadLock: game.SpreadLock != "" && game.SpreadLock != sharedLock,
+			CanPick:        canPick,
 		})
 	}
 	return out
@@ -196,7 +198,8 @@ func preparePickemDataWithCSRF(data map[string]any, request *http.Request, actio
 		if week, ok := data["week"].(int); ok {
 			actionPath = pickemActionPath(actionPath, week)
 		}
-		data["games"] = pickemGameRowViews(games, actionPath, csrfToken, sharedLock)
+		canPick, _ := data["can_pick"].(bool)
+		data["games"] = pickemGameRowViews(games, actionPath, csrfToken, sharedLock, canPick)
 	}
 	data["pickem_fragment_url"] = pickemFragmentURL(request)
 	data["pickem_refresh_url"] = pickemRedirectTarget(fmt.Sprint(data["week"]))

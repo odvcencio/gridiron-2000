@@ -37,7 +37,7 @@ func TestArrivalStripMarkupGatesOnServerFlagAndOffersThreeActions(t *testing.T) 
 		`<If cond={props.ArrivalStripShown}>`,
 		`<section class="score-command arrival-strip" aria-labelledby="home-arrival-heading">`,
 		`<h2 id="home-arrival-heading">Three things before kickoff</h2>`,
-		`<a href="/arrival-strip/dismiss" data-gosx-link class="access-link" aria-label="Dismiss this strip">Dismiss</a>`,
+		`<a href="/arrival-strip/dismiss" data-gosx-native class="access-link" aria-label="Dismiss this strip">Dismiss</a>`,
 		`<a href="/team" data-gosx-link>Set your lineup →</a>`,
 		`<a href="/players#waivers" data-gosx-link>Check waivers →</a>`,
 		`<a href="/guide" data-gosx-link>Read the rules →</a>`,

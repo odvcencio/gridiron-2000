@@ -154,7 +154,7 @@ func SeatRow(props SeatRowProps) Node {
 		>
 			<input type="hidden" name="csrf_token" value={props.CSRF}></input>
 			<input type="hidden" name="team_id" value={props.seat.id}></input>
-			<input type="hidden" name="redirect_to" value="/admin"></input>
+			<input type="hidden" name="redirect_to" value="/admin?section=seats#admin-seats"></input>
 			<label for={"avatar-upload-" + props.seat.id}>Upload custom image for {props.seat.name}</label>
 			<input
 				id={"avatar-upload-" + props.seat.id}
@@ -398,7 +398,7 @@ func Page() Node {
 			</div>
 			<div class="draft-clock-panel">
 				<If cond={data.has_league_switcher}>
-					<form class="admin-league-switcher" method="get" action="/commissioner/switch">
+					<form class="admin-league-switcher" method="get" action="/commissioner/switch" data-gosx-native>
 						<div class="admin-league-switcher__heading">
 							<label for="admin-league-switcher">League console</label>
 							<a href="/commissioner" data-gosx-link>All leagues →</a>
@@ -772,7 +772,7 @@ func Page() Node {
 							<div class="checklist-item__text">
 								<strong>Review trades</strong>
 								<small>
-									This league's veto model is commissioner review. Watch for a manager-flagged trade and settle it before the next week closes.
+									Watch for accepted or manager-flagged trades on the Trade Desk and settle them before the next week closes.
 								</small>
 							</div>
 						</div>
@@ -1845,7 +1845,7 @@ func Page() Node {
 							</p>
 						</div>
 					</div>
-					<form method="get" action="/admin" class="clock-controls">
+					<form method="get" action="/admin#roster-correction" class="clock-controls">
 						<input type="hidden" name="section" value="roster"></input>
 						<label class="mono" for="admin-roster-correction-team">TEAM //</label>
 						<select id="admin-roster-correction-team" name="correction_team">
@@ -1874,7 +1874,7 @@ func Page() Node {
 							<strong>{data.roster_correction.selected_team_name}</strong>
 							.
 						</p>
-						<form method="get" action="/admin" class="clock-controls">
+						<form method="get" action="/admin#roster-correction" class="clock-controls">
 							<input type="hidden" name="section" value="roster"></input>
 							<input type="hidden" name="correction_team" value={data.roster_correction.selected_team_id}></input>
 							<label class="mono" for="admin-roster-correction-pos">FILTER ADD BY POSITION //</label>
@@ -1894,7 +1894,7 @@ func Page() Node {
 									<select id="admin-roster-correction-drop" name="drop_id">
 										<option value="">No drop</option>
 										<Each of={data.roster_correction.drop_options} as="opt">
-											<option value={opt.id} disabled={opt.disabled}>{opt.label}</option>
+											<option value={opt.id} selected={opt.selected} disabled={opt.disabled}>{opt.label}</option>
 										</Each>
 									</select>
 								</label>
@@ -1903,7 +1903,7 @@ func Page() Node {
 									<select id="admin-roster-correction-add" name="add_id">
 										<option value="">No add</option>
 										<Each of={data.roster_correction.add_options} as="opt">
-											<option value={opt.id}>{opt.label}</option>
+											<option value={opt.id} selected={opt.selected}>{opt.label}</option>
 										</Each>
 									</select>
 								</label>

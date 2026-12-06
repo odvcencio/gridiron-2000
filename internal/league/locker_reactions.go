@@ -77,7 +77,11 @@ func (s *Store) SetLockerReaction(postID, emoji, email string, on bool, now time
 		if len(byEmoji) == 0 {
 			delete(s.state.LockerReactions, postID)
 		}
-		return s.persistLocked(colScalars)
+		if err := s.persistLocked(colScalars); err != nil {
+			return err
+		}
+		s.lockerGeneration++
+		return nil
 	}
 	if byEmoji == nil {
 		byEmoji = map[string]map[string]time.Time{}
@@ -92,7 +96,11 @@ func (s *Store) SetLockerReaction(postID, emoji, email string, on bool, now time
 		return nil
 	}
 	byEmail[email] = now.UTC()
-	return s.persistLocked(colScalars)
+	if err := s.persistLocked(colScalars); err != nil {
+		return err
+	}
+	s.lockerGeneration++
+	return nil
 }
 
 // lockerReactionViews renders the fixed set for one post, in order, with
@@ -125,6 +133,7 @@ func (s *Service) ReactToLockerPost(r *http.Request, postID, emoji string, on bo
 	if err := s.store.SetLockerReaction(postID, emoji, email, on, s.clock()); err != nil {
 		return "", err
 	}
+	s.emitLockerChanged()
 	if on {
 		return "Reaction added.", nil
 	}

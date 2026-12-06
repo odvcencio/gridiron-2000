@@ -99,6 +99,7 @@ func Page() Node {
 			data-gosx-region-url={data.trades_fragment_url}
 			data-gosx-region-interval={data.trades_fragment_interval}
 			data-gosx-region-signal="$trades.state.refresh"
+			data-gosx-region-on="roster:changed"
 			aria-label="Authoritative trade desk"
 		>
 			<TradeDeskRegion></TradeDeskRegion>
@@ -275,7 +276,7 @@ func TradeDeskRegion() Node {
 			</If>
 			<div class="pool-list">
 				<Each of={data.inbox} as="offer">
-					<article class="rank-row rank-row--wide">
+					<article class="rank-row rank-row--wide" id={"trade-" + offer.ID}>
 						<div class="pool-player__text">
 							<TextBlock as="strong" class="trade-offer__teams" font="600 16px Plus Jakarta Sans" lineHeight={22} text={"From " + offer.FromTeam} />
 							<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18}>
@@ -365,7 +366,7 @@ func TradeDeskRegion() Node {
 							</If>
 						</div>
 						<If cond={offer.CanCounter}>
-							<details class="trade-counter-details">
+							<details class="trade-counter-details" open={offer.HasCounterRecovery}>
 								<summary>Counter</summary>
 								<form
 									method="post"
@@ -441,7 +442,7 @@ func TradeDeskRegion() Node {
 			</If>
 			<div class="pool-list">
 				<Each of={data.outbox} as="offer">
-					<article class="rank-row rank-row--wide">
+					<article class="rank-row rank-row--wide" id={"trade-outbox-" + offer.ID}>
 						<div class="pool-player__text">
 							<TextBlock as="strong" class="trade-offer__teams" font="600 16px Plus Jakarta Sans" lineHeight={22} text={"To " + offer.ToTeam + " · " + offer.StatusLabel} />
 							<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18}>
@@ -541,7 +542,7 @@ func TradeDeskRegion() Node {
 			</If>
 			<div class="pool-list">
 				<Each of={data.pending_review} as="offer">
-					<article class="rank-row rank-row--wide">
+					<article class="rank-row rank-row--wide" id={"trade-pending-" + offer.ID}>
 						<div class="pool-player__text">
 							<TextBlock as="strong" class="trade-offer__teams" font="600 16px Plus Jakarta Sans" lineHeight={22} text={"From " + offer.FromTeam + " · " + offer.StatusLabel} />
 							<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18}>
@@ -601,7 +602,7 @@ func TradeDeskRegion() Node {
 				</If>
 				<div class="pool-list">
 					<Each of={data.review} as="offer">
-						<article class="rank-row rank-row--wide">
+						<article class="rank-row rank-row--wide" id={"trade-" + offer.ID}>
 							<div class="pool-player__text">
 								<TextBlock as="strong" class="trade-offer__teams" font="600 16px Plus Jakarta Sans" lineHeight={22} text={offer.FromTeam + " ↔ " + offer.ToTeam} />
 								<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18}>
@@ -618,11 +619,13 @@ func TradeDeskRegion() Node {
 								<small>
 									Review window ends
 									{offer.ReviewDeadline}
-									·
-									{offer.VetoesCount}
-									of
-									{offer.VetoesThreshold}
-									vetoes filed
+									<If cond={data.veto_mode != "commissioner"}>
+										·
+										{offer.VetoesCount}
+										of
+										{offer.VetoesThreshold}
+										vetoes filed
+									</If>
 								</small>
 							</div>
 							<div class="board-controls">
@@ -684,7 +687,7 @@ func TradeDeskRegion() Node {
 				</div>
 				<div class="pool-list">
 					<Each of={data.vote_panel} as="offer">
-						<article class="rank-row rank-row--wide">
+						<article class="rank-row rank-row--wide" id={"trade-vote-" + offer.ID}>
 							<div class="pool-player__text">
 								<TextBlock as="strong" class="trade-offer__teams" font="600 16px Plus Jakarta Sans" lineHeight={22} text={offer.FromTeam + " ↔ " + offer.ToTeam} />
 								<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18}>
@@ -748,7 +751,7 @@ func TradeDeskRegion() Node {
 			<If cond={data.history_empty == false}>
 				<div class="pool-list">
 					<Each of={data.history} as="offer">
-						<article class="rank-row rank-row--wide">
+						<article class="rank-row rank-row--wide" id={"trade-history-" + offer.ID}>
 							<div class="pool-player__text">
 								<strong>{offer.StatusLabel}</strong>
 								<TextBlock as="small" class="trade-offer__teams" font="400 13px Plus Jakarta Sans" lineHeight={18} text={offer.FromTeam + " ↔ " + offer.ToTeam} />

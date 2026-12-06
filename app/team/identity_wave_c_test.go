@@ -19,8 +19,8 @@ func TestIdentitySummaryFollowsOpenState(t *testing.T) {
 	page := string(source)
 	for _, want := range []string{
 		`<span class="team-identity-settings__summary-action mono">`,
-		"<If cond={data.identity_expanded}>CLOSE EDITOR</If>",
-		"<If cond={data.identity_expanded == false}>OPEN EDITOR</If>",
+		`<span class="team-identity-settings__when-open">CLOSE EDITOR</span>`,
+		`<span class="team-identity-settings__when-closed">OPEN EDITOR</span>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("team-identity-settings summary missing %q", want)

@@ -3889,6 +3889,11 @@ button.badge-option:hover {
   content: "− ";
 }
 
+.team-identity-settings:not([open]) .team-identity-settings__when-open,
+.team-identity-settings[open] .team-identity-settings__when-closed {
+  display: none;
+}
+
 .team-identity-settings[open] > summary {
   background: var(--color-cyan-haze);
 }
@@ -5797,10 +5802,10 @@ body.is-on-clock .draft-clock-panel {
    list - the ones statistically most likely to sit near the bottom of the
    viewport, or the bottom of a scrolling .pool-list--tall container - open
    the panel above the row instead of below it. */
-.pool-row:nth-last-child(-n+3) .stat-tip__panel,
-.board-row:nth-last-child(-n+3) .stat-tip__panel,
-.pickem-row:nth-last-child(-n+3) .stat-tip__panel,
-.roster-row:nth-last-child(-n+3) .stat-tip__panel {
+.pool-row:nth-child(n+4):nth-last-child(-n+3) .stat-tip__panel,
+.board-row:nth-child(n+4):nth-last-child(-n+3) .stat-tip__panel,
+.pickem-row:nth-child(n+4):nth-last-child(-n+3) .stat-tip__panel,
+.roster-row:nth-child(n+4):nth-last-child(-n+3) .stat-tip__panel {
   top: auto;
   bottom: calc(100% + 0.4rem);
 }
@@ -12053,7 +12058,7 @@ body:has(.draft-shell) .announcement-banner + .site-frame {
 .draft-command {
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: 50;
   min-height: 5.25rem;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-panel-glass);
@@ -12278,6 +12283,8 @@ body:has(.draft-shell) .announcement-banner + .site-frame {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+  isolation: isolate;
+  z-index: 1;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
@@ -14932,7 +14939,7 @@ body[data-density="compact"] .draft-mine__room-summary--compact {
   .pool-filter-rail {
     position: sticky;
     top: var(--mobile-bar-height);
-    z-index: 40;
+    z-index: 45;
     padding-top: var(--space-xs);
     background: var(--color-canvas-deep);
   }
@@ -16058,8 +16065,8 @@ body[data-density="compact"] .draft-mine__room-summary--compact {
   position: relative;
 }
 
-.avail-row:nth-last-child(-n+3) .stat-tip__panel,
-.q-row:nth-last-child(-n+3) .stat-tip__panel {
+.avail-row:nth-child(n+4):nth-last-child(-n+3) .stat-tip__panel,
+.q-row:nth-child(n+4):nth-last-child(-n+3) .stat-tip__panel {
   top: auto;
   bottom: calc(100% + 0.4rem);
 }
@@ -16380,10 +16387,23 @@ a.skip-link {
     white-space: nowrap;
   }
 
+  #pool-search:has(.pool-filter-disclosure[open]),
+  #board-search-rail:has(.pool-filter-disclosure[open]) {
+    flex-wrap: wrap;
+    align-items: stretch;
+  }
+
   .pool-filter-disclosure {
     position: relative;
     flex: 0 0 auto;
     order: 0;
+  }
+
+  .pool-filter-disclosure[open] {
+    flex: 1 1 100%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
   }
 
   .pool-filter-disclosure > summary {
@@ -16423,17 +16443,14 @@ a.skip-link {
   }
 
   .pool-filter-disclosure[open] > .position-filters {
-    position: absolute;
-    top: calc(100% + var(--space-xs));
-    right: 0;
-    z-index: 45;
+    position: static;
     display: flex;
-    width: max-content;
-    max-width: calc(100vw - 2 * var(--space-sm));
-    padding: var(--space-sm);
+    flex-wrap: wrap;
+    width: auto;
+    max-width: none;
+    padding: var(--space-xs) var(--space-sm);
     border: 1px solid var(--color-border);
     background: var(--color-canvas-deep);
-    box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.4);
   }
 }
 
@@ -18151,7 +18168,7 @@ a.skip-link {
    above uses, inverted, so the collapsed one-row phone rail (fern's own
    fix, above) is untouched — a phone's <details> must stay genuinely
    closed until tapped. */
-@media (width >= 56.1875rem) {
+@media (width > 56.1875rem) {
   .pool-filter-disclosure::details-content {
     content-visibility: visible;
   }
@@ -21059,7 +21076,7 @@ body.is-on-clock .draft-command__pill-sentence {
 @media (width <= 56.1875rem) {
   .admin-section-strip {
     top: auto;
-    bottom: calc(var(--mobile-bar-height) + var(--space-xs));
+    bottom: calc(var(--mobile-bar-height) + env(safe-area-inset-bottom, 0px) + var(--space-xs));
     flex-wrap: nowrap;
     overflow-x: auto;
     scroll-snap-type: x mandatory;
@@ -21072,7 +21089,7 @@ body.is-on-clock .draft-command__pill-sentence {
   }
 
   [data-admin-section] {
-    scroll-margin-top: var(--space-md);
+    scroll-margin-top: calc(var(--mobile-bar-height) + var(--space-md));
   }
 
   /* J4 F34: the console's own first phone screen held the masthead, an
@@ -22325,7 +22342,7 @@ body.is-on-clock .draft-command__pill-sentence {
 /* The same downward-by-default, flip-near-the-end placement the sibling
    .stat-tip__panel already uses in these rows — see its own doc comment
    above for why the last rows are the ones that flip. */
-.pool-row:nth-last-child(-n + 3) .pool-week-points .points-tip {
+.pool-row:nth-child(n + 4):nth-last-child(-n + 3) .pool-week-points .points-tip {
   top: auto;
   bottom: calc(100% + 0.4rem);
 }
@@ -23152,7 +23169,7 @@ body.is-on-clock .draft-command__pill-sentence {
   #pool-search {
     position: sticky;
     top: 0.5rem;
-    z-index: 30;
+    z-index: 45;
     padding: 0.7rem 0.85rem;
     border: 1px solid var(--color-border-strong);
     border-radius: var(--radius-md);

@@ -122,6 +122,7 @@ type PickemRowProps struct {
 	HasLeaguePicks bool
 	LeaguePickLead string
 	ShowSpreadLock bool
+	CanPick        bool
 }
 
 // The league record. The consensus bar above says how many
@@ -207,7 +208,7 @@ func PickemRow(props PickemRowProps) Node {
 				</button>
 			</If>
 			<If cond={props.Game.MarketUnavailable == false}>
-				<If cond={props.Game.Locked == false}>
+				<If cond={props.Game.Locked == false && props.CanPick}>
 					<form
 						method="post"
 						action={props.Action}
@@ -226,7 +227,7 @@ func PickemRow(props PickemRowProps) Node {
 						</button>
 					</form>
 				</If>
-				<If cond={props.Game.Locked}>
+				<If cond={props.Game.Locked || props.CanPick == false}>
 					<button class="filter-button" type="button" disabled="disabled" aria-pressed={props.Game.PickedAway}>
 						{props.Game.AwayLine}
 						<If cond={props.Game.PickedAway}>
@@ -234,7 +235,7 @@ func PickemRow(props PickemRowProps) Node {
 						</If>
 					</button>
 				</If>
-				<If cond={props.Game.Locked == false}>
+				<If cond={props.Game.Locked == false && props.CanPick}>
 					<form
 						method="post"
 						action={props.Action}
@@ -253,7 +254,7 @@ func PickemRow(props PickemRowProps) Node {
 						</button>
 					</form>
 				</If>
-				<If cond={props.Game.Locked}>
+				<If cond={props.Game.Locked || props.CanPick == false}>
 					<button class="filter-button" type="button" disabled="disabled" aria-pressed={props.Game.PickedHome}>
 						{props.Game.HomeLine}
 						<If cond={props.Game.PickedHome}>
@@ -384,6 +385,45 @@ func Page() Node {
 		class="page pickem-page"
 		id="main-content"
 	>
+		<If cond={data.has_notice || data.has_week_notice || data.has_pickem_error}>
+			<div class="notice-stack">
+				<If cond={data.has_notice}>
+					<TextBlock
+						as="p"
+						class="flash-message"
+						font="400 15px Plus Jakarta Sans"
+						lineHeight={22}
+						maxLines={3}
+						overflow="ellipsis"
+						text={data.notice}
+					 />
+				</If>
+				<If cond={data.has_week_notice}>
+					<TextBlock
+						as="p"
+						class="demo-message"
+						font="400 15px Plus Jakarta Sans"
+						lineHeight={22}
+						maxLines={2}
+						overflow="ellipsis"
+					>
+						<strong>WEEK ADJUSTED:</strong>
+						{data.week_notice}
+					</TextBlock>
+				</If>
+				<If cond={data.has_pickem_error}>
+					<TextBlock
+						as="p"
+						class="error-message"
+						font="400 15px Plus Jakarta Sans"
+						lineHeight={22}
+						maxLines={3}
+						overflow="ellipsis"
+						text={data.pickem_error}
+					 />
+				</If>
+			</div>
+		</If>
 		<div
 			id="pickem-live-region"
 			data-gosx-region
@@ -405,7 +445,7 @@ func Page() Node {
 				data-gosx-set-value="manual"
 			>Refresh Pick'em now</button>
 			.
-			<a class="board-button" href={data.pickem_refresh_url}>Reload Pick'em</a>
+			<a class="board-button" href={data.pickem_refresh_url} data-gosx-native>Reload Pick'em</a>
 		</p>
 	</main>
 }
@@ -506,41 +546,6 @@ func PickemLiveRegion() Node {
 			</If>
 		</section>
 		<div class="notice-stack">
-			<If cond={data.has_notice}>
-				<TextBlock
-					as="p"
-					class="flash-message"
-					font="400 15px Plus Jakarta Sans"
-					lineHeight={22}
-					maxLines={3}
-					overflow="ellipsis"
-					text={data.notice}
-				 />
-			</If>
-			<If cond={data.has_week_notice}>
-				<TextBlock
-					as="p"
-					class="demo-message"
-					font="400 15px Plus Jakarta Sans"
-					lineHeight={22}
-					maxLines={2}
-					overflow="ellipsis"
-				>
-					<strong>WEEK ADJUSTED:</strong>
-					{data.week_notice}
-				</TextBlock>
-			</If>
-			<If cond={data.has_pickem_error}>
-				<TextBlock
-					as="p"
-					class="error-message"
-					font="400 15px Plus Jakarta Sans"
-					lineHeight={22}
-					maxLines={3}
-					overflow="ellipsis"
-					text={data.pickem_error}
-				 />
-			</If>
 			<If cond={data.can_pick == false}>
 				<div class="demo-message pickem-entry-state">
 					<strong>{data.public_entry.state_label}</strong>

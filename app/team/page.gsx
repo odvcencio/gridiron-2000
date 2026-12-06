@@ -335,6 +335,7 @@ func RosterRow(props RosterRowProps) Node {
 					<form method="post" action={actionPath("player-drop")} data-gosx-managed="true" class="roster-row__drop-form">
 						<input type="hidden" name="csrf_token" value={props.CSRF}></input>
 						<input type="hidden" name="team_id" value={props.TeamID}></input>
+						<input type="hidden" name="week" value={props.Week}></input>
 						<input type="hidden" name="player_id" value={props.ID}></input>
 						<details class="action-confirmation" name="team-lineup-actions" data-team-disclosure={"bench-drop-" + props.ID}>
 							<summary aria-label={"Drop " + props.Name}>Drop</summary>
@@ -383,7 +384,7 @@ component ManagerAchievementItem(props: ManagerAchievement) {
 // its outer middleware applies the complete-envelope limit before sessions
 // and CSRF parsing (see avatar_handlers.go in the repo root).
 func Page() Node {
-	return <main class="page team-page" id="main-content" data-gosx-revalidate-interval="4s" data-gosx-revalidate-src="/api/league/week-version">
+	return <main class="page team-page" id="main-content" data-gosx-revalidate-interval="4s" data-gosx-revalidate-src="/api/league/matchups-version">
 		<If cond={data.has_seat == false}>
 			<section class="no-franchise tone-lime">
 				<div class="signal-label">
@@ -691,8 +692,8 @@ func Page() Node {
 						<small>Name · co-manager · image · league badge</small>
 					</span>
 					<span class="team-identity-settings__summary-action mono">
-						<If cond={data.identity_expanded}>CLOSE EDITOR</If>
-						<If cond={data.identity_expanded == false}>OPEN EDITOR</If>
+						<span class="team-identity-settings__when-open">CLOSE EDITOR</span>
+						<span class="team-identity-settings__when-closed">OPEN EDITOR</span>
 					</span>
 				</summary>
 				<div class="team-identity-settings__body">
@@ -1315,7 +1316,7 @@ func TeamLineupRegion() Node {
 								<p class="transfer-status lineup-transfer-status lineup-transfer-status--error" role="alert">Player movement failed. The current lineup was restored.</p>
 							</div>
 						</div>
-		<h3 class="lineup-bench-title">
+		<h3 class="lineup-bench-title" id="bench">
 								Bench
 								<small class="lineup-bench-title__projection mono">Projected {data.bench_projected} · {data.bench_projection_coverage_label} · excluded from team score</small>
 							</h3>
@@ -1345,7 +1346,7 @@ func TeamLineupRegion() Node {
 								</Each>
 							</div>
 							<If cond={data.has_reserve && data.lineup_intervention == false}>
-								<h3 class="lineup-bench-title">
+								<h3 class="lineup-bench-title" id="bench">
 									Reserve
 									<small class="mono">{data.reserve_capacity}</small>
 								</h3>

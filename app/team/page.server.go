@@ -536,17 +536,20 @@ func teamLineupTarget(ctx *action.Context) string {
 // present) instead of the starter-slot fragment above — section-B item 4
 // says Drop "returns to /team#bench," and Start/Swap-with should return to
 // that same bench row, not reset to the top of the bench list.
+func teamSectionTarget(ctx *action.Context, fragment string) string {
+	target := teamLineupTarget(ctx)
+	if idx := strings.LastIndex(target, "#"); idx >= 0 {
+		target = target[:idx]
+	}
+	return target + fragment
+}
+
 func teamBenchTarget(ctx *action.Context) string {
 	playerID := ""
 	if ctx != nil {
 		playerID = strings.TrimSpace(ctx.FormData["player_id"])
 	}
-	target := teamLineupTarget(ctx)
-	idx := strings.LastIndex(target, "#")
-	if idx < 0 {
-		idx = len(target)
-	}
-	target = target[:idx]
+	target := teamSectionTarget(ctx, "")
 	if playerID != "" {
 		return target + teamBenchRowFragment(playerID)
 	}
@@ -675,15 +678,17 @@ func applyTeamIdentityActionState(data map[string]any, states map[string]action.
 	data["has_co_error"] = false
 	data["co_error"] = ""
 
-	if view, ok := states["team-rename"]; ok {
-		if !view.OK() {
-			if value, submitted := view.Result.Values["name"]; submitted {
-				data["team_name_value"] = value
+	for _, name := range []string{"team-rename", "team-name-reset"} {
+		if view, ok := states[name]; ok {
+			if name == "team-rename" && !view.OK() {
+				if value, submitted := view.Result.Values["name"]; submitted {
+					data["team_name_value"] = value
+				}
 			}
-		}
-		if message := view.Error("name"); message != "" {
-			data["has_rename_error"] = true
-			data["rename_error"] = message
+			if message := view.Error("name"); message != "" {
+				data["has_rename_error"] = true
+				data["rename_error"] = message
+			}
 		}
 	}
 
@@ -737,7 +742,7 @@ func init() {
 			data["lineup_error"] = ""
 			for _, name := range []string{
 				"lineup-set", "lineup-move", "lineup-move-player", "lineup-move-to", "lineup-auto", "player-drop",
-				"reserve-place", "reserve-activate", "ir-place", "ir-activate",
+				"reserve-place", "reserve-activate", "ir-place", "ir-activate", "trade-block",
 			} {
 				if view, ok := ctx.ActionState(name); ok {
 					message := ""
@@ -894,7 +899,7 @@ func init() {
 				if err != nil {
 					return actionui.Validation(ctx, "team", "player_id", err)
 				}
-				actionui.RedirectBackWithScopedNotice(ctx, NoticeRoute, "/team#trade-block", message)
+				actionui.RedirectBackWithScopedNotice(ctx, NoticeRoute, teamSectionTarget(ctx, "#trade-block"), message)
 				return nil
 			},
 			"player-drop": func(ctx *action.Context) error {
@@ -902,7 +907,8 @@ func init() {
 				if err != nil {
 					return benchValidation(ctx, "player_id", err)
 				}
-				return benchMutationSuccess(ctx, message)
+				actionui.RedirectWithScopedNoticeToRow(ctx, NoticeRoute, teamSectionTarget(ctx, "#bench"), message)
+				return nil
 			},
 			// co-invite lets a seat's primary manager invite a co-manager by
 			// email (registration wave, build item 4). league.Service
