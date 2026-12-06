@@ -41,10 +41,10 @@ func Page() Node {
 				</p>
 			</If>
 			<If cond={data.has_notice}>
-				<p class="flash-message">{data.notice}</p>
+				<p class="flash-message" role="status">{data.notice}</p>
 			</If>
 			<If cond={data.has_trades_error}>
-				<p class="error-message">{data.trades_error}</p>
+				<p class="error-message" role="alert">{data.trades_error}</p>
 			</If>
 			{/* comb — hazel (2026-09-08 wave C), J3 F32: a trade could
 			    execute — moving the viewer's own roster — while the
@@ -138,14 +138,14 @@ func TradeDeskRegion() Node {
 				</div>
 			</If>
 			<If cond={data.can_compose}>
-				<div class="position-filters" aria-label="Choose a trade partner">
+				<div class="position-filters trade-partners" aria-label="Choose a trade partner">
 					<Each of={data.counterparties} as="team">
 						<a
 							href={"/trades?counterparty=" + team.ID}
 							data-gosx-link
 							class="filter-button"
 							aria-current={team.ID == data.compose_counterparty_id}
-						><TextBlock as="span" font="400 13px Plus Jakarta Sans" lineHeight={18} maxLines={1} overflow="ellipsis" text={team.Name} /></a>
+						><span>{team.Name}</span></a>
 					</Each>
 				</div>
 				<If cond={data.counterparties_empty}>
@@ -193,7 +193,7 @@ func TradeDeskRegion() Node {
 								</Each>
 							</div>
 							<div class="trade-composer__side">
-								<TextBlock as="h3" font="600 16px Plus Jakarta Sans" lineHeight={22} maxLines={2} overflow="ellipsis">You get from {data.compose_counterparty_name}</TextBlock>
+								<h3>You get from {data.compose_counterparty_name}</h3>
 								<If cond={data.compose_options_empty}>
 									<p class="empty-tape">Their roster is empty.</p>
 								</If>
@@ -277,7 +277,7 @@ func TradeDeskRegion() Node {
 				<Each of={data.inbox} as="offer">
 					<article class="rank-row rank-row--wide">
 						<div class="pool-player__text">
-							<TextBlock as="strong" font="600 16px Plus Jakarta Sans" lineHeight={22} maxLines={1} overflow="ellipsis" text={"From " + offer.FromTeam} />
+							<TextBlock as="strong" class="trade-offer__teams" font="600 16px Plus Jakarta Sans" lineHeight={22} text={"From " + offer.FromTeam} />
 							<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18}>
 								<Each of={offer.Give} as="p">
 									{p.Name + " (" + p.Position + ") "}
@@ -288,7 +288,7 @@ func TradeDeskRegion() Node {
 								</Each>
 							</TextBlock>
 							<If cond={offer.HasNote}>
-								<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18} maxLines={2} overflow="ellipsis" text={"\"" + offer.Note + "\""} />
+								<TextBlock as="small" class="trade-offer__note" font="400 13px Plus Jakarta Sans" lineHeight={18} text={"Note: \"" + offer.Note + "\""} />
 							</If>
 							<If cond={offer.HasExpiry}>
 								<If cond={offer.ExpiryState == "upcoming"}>
@@ -393,7 +393,7 @@ func TradeDeskRegion() Node {
 											</Each>
 										</div>
 										<div class="trade-composer__side">
-											<TextBlock as="h3" font="600 16px Plus Jakarta Sans" lineHeight={22} maxLines={2} overflow="ellipsis">You get from {offer.FromTeam}</TextBlock>
+											<h3>You get from {offer.FromTeam}</h3>
 											<If cond={offer.CounterGetOptionsEmpty}>
 												<p class="empty-tape">Their current roster is empty.</p>
 											</If>
@@ -443,7 +443,7 @@ func TradeDeskRegion() Node {
 				<Each of={data.outbox} as="offer">
 					<article class="rank-row rank-row--wide">
 						<div class="pool-player__text">
-							<TextBlock as="strong" font="600 16px Plus Jakarta Sans" lineHeight={22} maxLines={1} overflow="ellipsis" text={"To " + offer.ToTeam + " · " + offer.StatusLabel} />
+							<TextBlock as="strong" class="trade-offer__teams" font="600 16px Plus Jakarta Sans" lineHeight={22} text={"To " + offer.ToTeam + " · " + offer.StatusLabel} />
 							<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18}>
 								You send
 								<Each of={offer.Give} as="p">
@@ -454,6 +454,9 @@ func TradeDeskRegion() Node {
 									{" " + p.Name + " (" + p.Position + ")"}
 								</Each>
 							</TextBlock>
+							<If cond={offer.HasNote}>
+								<TextBlock as="small" class="trade-offer__note" font="400 13px Plus Jakarta Sans" lineHeight={18} text={"Note: \"" + offer.Note + "\""} />
+							</If>
 							<If cond={offer.Status == "accepted"}>
 								<If cond={data.veto_mode == "commissioner"}>
 									<small>
@@ -540,7 +543,7 @@ func TradeDeskRegion() Node {
 				<Each of={data.pending_review} as="offer">
 					<article class="rank-row rank-row--wide">
 						<div class="pool-player__text">
-							<TextBlock as="strong" font="600 16px Plus Jakarta Sans" lineHeight={22} maxLines={1} overflow="ellipsis" text={"From " + offer.FromTeam + " · " + offer.StatusLabel} />
+							<TextBlock as="strong" class="trade-offer__teams" font="600 16px Plus Jakarta Sans" lineHeight={22} text={"From " + offer.FromTeam + " · " + offer.StatusLabel} />
 							<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18}>
 								You get
 								<Each of={offer.Give} as="p">
@@ -551,6 +554,9 @@ func TradeDeskRegion() Node {
 									{" " + p.Name + " (" + p.Position + ")"}
 								</Each>
 							</TextBlock>
+							<If cond={offer.HasNote}>
+								<TextBlock as="small" class="trade-offer__note" font="400 13px Plus Jakarta Sans" lineHeight={18} text={"Note: \"" + offer.Note + "\""} />
+							</If>
 							<If cond={offer.HasReviewDeadline}>
 								<If cond={data.veto_mode == "commissioner"}>
 									<small>
@@ -597,7 +603,7 @@ func TradeDeskRegion() Node {
 					<Each of={data.review} as="offer">
 						<article class="rank-row rank-row--wide">
 							<div class="pool-player__text">
-								<TextBlock as="strong" font="600 16px Plus Jakarta Sans" lineHeight={22} maxLines={1} overflow="ellipsis" text={offer.FromTeam + " ↔ " + offer.ToTeam} />
+								<TextBlock as="strong" class="trade-offer__teams" font="600 16px Plus Jakarta Sans" lineHeight={22} text={offer.FromTeam + " ↔ " + offer.ToTeam} />
 								<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18}>
 									{offer.FromTeam}
 									sends
@@ -680,7 +686,7 @@ func TradeDeskRegion() Node {
 					<Each of={data.vote_panel} as="offer">
 						<article class="rank-row rank-row--wide">
 							<div class="pool-player__text">
-								<TextBlock as="strong" font="600 16px Plus Jakarta Sans" lineHeight={22} maxLines={1} overflow="ellipsis" text={offer.FromTeam + " ↔ " + offer.ToTeam} />
+								<TextBlock as="strong" class="trade-offer__teams" font="600 16px Plus Jakarta Sans" lineHeight={22} text={offer.FromTeam + " ↔ " + offer.ToTeam} />
 								<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18}>
 									{offer.FromTeam}
 									sends
@@ -745,7 +751,7 @@ func TradeDeskRegion() Node {
 						<article class="rank-row rank-row--wide">
 							<div class="pool-player__text">
 								<strong>{offer.StatusLabel}</strong>
-								<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18} maxLines={1} overflow="ellipsis" text={offer.FromTeam + " ↔ " + offer.ToTeam} />
+								<TextBlock as="small" class="trade-offer__teams" font="400 13px Plus Jakarta Sans" lineHeight={18} text={offer.FromTeam + " ↔ " + offer.ToTeam} />
 								<small>
 									Created
 									{offer.CreatedAt}
@@ -767,7 +773,7 @@ func TradeDeskRegion() Node {
 									</Each>
 								</TextBlock>
 								<If cond={offer.HasNote}>
-									<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18} maxLines={2} overflow="ellipsis" text={"Note: \"" + offer.Note + "\""} />
+									<TextBlock as="small" class="trade-offer__note" font="400 13px Plus Jakarta Sans" lineHeight={18} text={"Note: \"" + offer.Note + "\""} />
 								</If>
 								<If cond={offer.Status == "failed"}>
 									<small>

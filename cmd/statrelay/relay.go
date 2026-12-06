@@ -417,22 +417,6 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	r.mu.Lock()
-	r.cache[key] = entry
-	r.evictOverCapLocked()
-	r.mu.Unlock()
-	// A short-lived entry (today, only the 4 s in-progress box-score TTL)
-	// would already be expired well before any restart could read it
-	// back, so mirroring it to disk is pure churn with no benefit
-	// (round-2 review of commit fe8775f, finding 3). The 60 s pre-game
-	// and 24 h final buckets, and every non-box-score TTL, still mirror.
-	if entry.TTL >= time.Minute {
-		if err := r.persist(entry); err != nil {
-			log.Printf("statrelay: disk persist failed path=%s err=%q", key, err)
-		} else {
-			r.enforceDiskBudget()
-		}
-	}
 	writeEntry(w, entry, false)
 }
 
@@ -574,8 +558,12 @@ func (r *Relay) fetchSingleflight(ctx context.Context, key string) (cacheEntry, 
 	r.sfMu.Lock()
 	if call, inFlight := r.sfCalls[key]; inFlight {
 		r.sfMu.Unlock()
-		<-call.done
-		return call.entry, call.err
+		select {
+		case <-call.done:
+			return call.entry, call.err
+		case <-ctx.Done():
+			return cacheEntry{}, ctx.Err()
+		}
 	}
 	call := &sfCall{done: make(chan struct{})}
 	r.sfCalls[key] = call
@@ -584,15 +572,36 @@ func (r *Relay) fetchSingleflight(ctx context.Context, key string) (cacheEntry, 
 	// Charge exactly once per real upstream call, right beside it: N
 	// requests the singleflight collapse above (same key, in flight
 	// together) spend one unit total, not N (round-2 review of commit
-	// fe8775f, finding 1).
+	// fe8775f, finding 1). Detach from the leader's cancellation so one
+	// impatient client disconnecting mid-flight cannot fail all waiting
+	// peers or waste the charged upstream call.
 	r.chargeBudget(r.now())
-	call.entry, call.err = r.fetchUpstream(ctx, key)
+	upstreamCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	entry, err := r.fetchUpstream(upstreamCtx, key)
+	cancel()
+	if err == nil {
+		r.mu.Lock()
+		r.cache[key] = entry
+		r.evictOverCapLocked()
+		r.mu.Unlock()
+		if entry.TTL >= time.Minute {
+			if persistErr := r.persist(entry); persistErr != nil {
+				log.Printf("statrelay: disk persist failed path=%s err=%q", key, persistErr)
+			} else {
+				r.enforceDiskBudget()
+			}
+		}
+	}
+	call.entry, call.err = entry, err
 	close(call.done)
 
 	r.sfMu.Lock()
 	delete(r.sfCalls, key)
 	r.sfMu.Unlock()
 
+	if ctx.Err() != nil {
+		return cacheEntry{}, ctx.Err()
+	}
 	return call.entry, call.err
 }
 

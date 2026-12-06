@@ -96,24 +96,24 @@ func PrimaryNavigation(props PrimaryNavigationProps) Node {
 		<nav class="primary-navigation__groups" aria-label="Primary navigation">
 			<div class="navigation-group" data-navigation-group="today">
 				<p class="navigation-group__label mono">TODAY</p>
-				<Link href="/" class="navigation-link" title="Home">
+				<Link href="/" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Home">
 					<span class="navigation-link__index mono">01</span>
 					Home
 				</Link>
 				<If cond={props.HasSeat && props.PickemHot}>
-					<Link href="/pickem" class="navigation-link navigation-link--hot" title="Pick'em">
+					<Link href="/pickem" class="navigation-link navigation-link--hot" prefetch="intent" data-gosx-view-transition="true" title="Pick'em">
 						<span class="navigation-link__index mono">02</span>
 						Pick'em
 						<span class="visually-hidden">{props.PickemAttentionText}</span>
 					</Link>
 				</If>
 				<If cond={(props.HasSeat && props.PickemHot) == false}>
-					<Link href="/pickem" class="navigation-link" title="Pick'em">
+					<Link href="/pickem" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Pick'em">
 						<span class="navigation-link__index mono">02</span>
 						Pick'em
 					</Link>
 				</If>
-				<Link href="/matchups" class="navigation-link" title="Matchups">
+				<Link href="/matchups" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Matchups">
 					<span class="navigation-link__index mono">03</span>
 					Matchups
 				</Link>
@@ -133,13 +133,13 @@ func PrimaryNavigation(props PrimaryNavigationProps) Node {
 					<p class="navigation-group__label mono">TEAM</p>
 				</If>
 				<If cond={props.HasSeat || props.Commissioner}>
-					<Link href="/team" class="navigation-link" title="Team terminal">
+					<Link href="/team" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Team terminal">
 						<span class="navigation-link__index mono">04</span>
 						Team terminal
 					</Link>
 				</If>
 				<If cond={props.HasSeat == false && props.Commissioner == false && props.SeatsOpen && props.CanClaimSeat}>
-					<Link href="/join" class="navigation-link navigation-link--hot" title="Join a team">
+					<Link href="/join" class="navigation-link navigation-link--hot" prefetch="intent" data-gosx-view-transition="true" title="Join a team">
 						<span class="navigation-link__index mono">04</span>
 						Join a team
 					</Link>
@@ -154,7 +154,7 @@ func PrimaryNavigation(props PrimaryNavigationProps) Node {
 					</div>
 				</If>
 				<If cond={props.HasSeat || props.Commissioner}>
-					<Link href="/board" class="navigation-link" title="Big Board">
+					<Link href="/board" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Big Board">
 						<span class="navigation-link__index mono">05</span>
 						Big Board
 					</Link>
@@ -169,20 +169,20 @@ func PrimaryNavigation(props PrimaryNavigationProps) Node {
 					</div>
 				</If>
 				<If cond={props.HasSeat || props.SignedIn}>
-					<Link href="/players" class="navigation-link" title="Player pool">
+					<Link href="/players" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Player pool">
 						<span class="navigation-link__index mono">06</span>
 						Player pool
 					</Link>
 				</If>
 				<If cond={(props.HasSeat || props.Commissioner) && props.HasSeat && props.TradesHot}>
-					<Link href="/trades" class="navigation-link navigation-link--hot" title="Trades">
+					<Link href="/trades" class="navigation-link navigation-link--hot" prefetch="intent" data-gosx-view-transition="true" title="Trades">
 						<span class="navigation-link__index mono">07</span>
 						Trades
 						<span class="visually-hidden">{props.TradesAttentionText}</span>
 					</Link>
 				</If>
 				<If cond={(props.HasSeat || props.Commissioner) && (props.HasSeat && props.TradesHot) == false}>
-					<Link href="/trades" class="navigation-link" title="Trades">
+					<Link href="/trades" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Trades">
 						<span class="navigation-link__index mono">07</span>
 						Trades
 					</Link>
@@ -190,51 +190,51 @@ func PrimaryNavigation(props PrimaryNavigationProps) Node {
 			</div>
 			<div class="navigation-group" data-navigation-group="game-day">
 				<p class="navigation-group__label mono">GAME DAY</p>
-				<Link href="/draft" class="navigation-link" title="Draft">
+				<Link href="/draft" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Draft">
 					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono">08</span></If>
 					Draft
 				</Link>
 				<If cond={props.DraftComplete}>
-					<Link href="/draft/results" class="navigation-link" title="Draft results">
+					<Link href="/draft/results" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Draft results">
 						<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono">09</span></If>
 						Draft results
 					</Link>
 				</If>
-				<Link href="/blitz" class="navigation-link" title="Preseason Blitz">
+				<Link href="/blitz" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Preseason Blitz">
 					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>10</If><If cond={props.DraftComplete == false}>09</If></span></If>
 					Preseason Blitz
 				</Link>
 			</div>
 			<div class="navigation-group" data-navigation-group="league">
 				<p class="navigation-group__label mono">LEAGUE</p>
-				<Link href="/wire" class="navigation-link" title="Signal Wire">
+				<Link href="/wire" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Signal Wire">
 					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>11</If><If cond={props.DraftComplete == false}>10</If></span></If>
 					Signal Wire
 				</Link>
-				<Link href="/activity" class="navigation-link" title="Activity">
+				<Link href="/activity" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Activity">
 					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>12</If><If cond={props.DraftComplete == false}>11</If></span></If>
 					Activity
 				</Link>
-				<Link href="/locker" class="navigation-link" title="Locker Room">
+				<Link href="/locker" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Locker Room">
 					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>13</If><If cond={props.DraftComplete == false}>12</If></span></If>
 					Locker Room
 				</Link>
-				<Link href="/scoring" class="navigation-link" title="Rules & scoring">
+				<Link href="/scoring" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Rules & scoring">
 					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>14</If><If cond={props.DraftComplete == false}>13</If></span></If>
 					Rules &amp; scoring
 				</Link>
-				<Link href="/trophies" class="navigation-link" title="Trophies">
+				<Link href="/trophies" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Trophies">
 					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>15</If><If cond={props.DraftComplete == false}>14</If></span></If>
 					Trophies
 				</Link>
 			</div>
 			<div class="navigation-group" data-navigation-group="help">
 				<p class="navigation-group__label mono">HELP</p>
-				<Link href="/guide" class="navigation-link navigation-link--guide" title="Manager guide">
+				<Link href="/guide" class="navigation-link navigation-link--guide" prefetch="intent" data-gosx-view-transition="true" title="Manager guide">
 					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>16</If><If cond={props.DraftComplete == false}>15</If></span></If>
 					Manager guide
 				</Link>
-				<Link href="/help" class="navigation-link navigation-link--guide" title="Help center">
+				<Link href="/help" class="navigation-link navigation-link--guide" prefetch="intent" data-gosx-view-transition="true" title="Help center">
 					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>17</If><If cond={props.DraftComplete == false}>16</If></span></If>
 					Help center
 				</Link>
@@ -242,11 +242,11 @@ func PrimaryNavigation(props PrimaryNavigationProps) Node {
 			<If cond={props.Commissioner}>
 				<div class="navigation-group" data-navigation-group="commissioner">
 					<p class="navigation-group__label mono">COMMISSIONER</p>
-					<Link href="/commissioner" class="navigation-link" title="All leagues">
+					<Link href="/commissioner" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="All leagues">
 						<span class="navigation-link__index mono"><If cond={props.DraftComplete}>18</If><If cond={props.DraftComplete == false}>17</If></span>
 						All leagues
 					</Link>
-					<Link href="/admin" class="navigation-link" title="League settings">
+					<Link href="/admin" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="League settings">
 						<span class="navigation-link__index mono"><If cond={props.DraftComplete}>19</If><If cond={props.DraftComplete == false}>18</If></span>
 						League settings
 					</Link>
@@ -602,30 +602,30 @@ func Layout() Node {
 				// Team, Matchups) so a manager's thumb never has to relearn
 				// the app; More opens the same navigation dialog the rail's
 				// own overflow uses.
-				<Link href="/" class="app-tabbar__tab">
+				<Link href="/" class="app-tabbar__tab" prefetch="intent" data-gosx-view-transition="true">
 					<span class="app-tabbar__icon" data-icon="home" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.6 12 3.4l9 7.2"></path><path d="M5.6 9.6V20.6h12.8V9.6"></path><path d="M9.8 20.6v-5.4h4.4v5.4"></path></svg></span>
 					Home
 				</Link>
-				<If cond={data.viewer.has_seat}>
-					<Link href="/team" class="app-tabbar__tab">
+				<If cond={data.viewer.has_seat || data.viewer.is_commissioner}>
+					<Link href="/team" class="app-tabbar__tab" prefetch="intent" data-gosx-view-transition="true">
 						<span class="app-tabbar__icon" data-icon="team" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.6 4.6 6.1l1.9 4.1 2.1-1.1v11.3h6.8V9.1l2.1 1.1 1.9-4.1L15 3.6"></path><path d="M9 3.6a3 3 0 0 0 6 0"></path></svg></span>
 						Team
 					</Link>
 				</If>
-				<If cond={data.viewer.has_seat == false && data.league.fantasy_seats_open && data.viewer.seat_claim_eligible}>
-					<Link href="/join" class="app-tabbar__tab">
+				<If cond={data.viewer.has_seat == false && data.viewer.is_commissioner == false && data.league.fantasy_seats_open && data.viewer.seat_claim_eligible}>
+					<Link href="/join" class="app-tabbar__tab" prefetch="intent" data-gosx-view-transition="true">
 						<span class="app-tabbar__icon" data-icon="team" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.6 4.6 6.1l1.9 4.1 2.1-1.1v11.3h6.8V9.1l2.1 1.1 1.9-4.1L15 3.6"></path><path d="M9 3.6a3 3 0 0 0 6 0"></path></svg></span>
 						Team
 					</Link>
 				</If>
-				<If cond={data.viewer.has_seat == false && (data.league.fantasy_seats_open == false || data.viewer.seat_claim_eligible == false)}>
-					<Link href="/team" class="app-tabbar__tab" aria-describedby="app-tabbar-team-reason">
+				<If cond={data.viewer.has_seat == false && data.viewer.is_commissioner == false && (data.league.fantasy_seats_open == false || data.viewer.seat_claim_eligible == false)}>
+					<Link href="/team" class="app-tabbar__tab" prefetch="intent" data-gosx-view-transition="true" aria-describedby="app-tabbar-team-reason">
 						<span class="app-tabbar__icon" data-icon="team" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.6 4.6 6.1l1.9 4.1 2.1-1.1v11.3h6.8V9.1l2.1 1.1 1.9-4.1L15 3.6"></path><path d="M9 3.6a3 3 0 0 0 6 0"></path></svg></span>
 						Team
 					</Link>
 					<span id="app-tabbar-team-reason" class="visually-hidden">Needs a franchise seat</span>
 				</If>
-				<Link href="/matchups" class="app-tabbar__tab">
+				<Link href="/matchups" class="app-tabbar__tab" prefetch="intent" data-gosx-view-transition="true">
 					<span class="app-tabbar__icon" data-icon="football" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="12" rx="9.2" ry="6" transform="rotate(-45 12 12)"></ellipse><path d="M9.2 14.8 14.8 9.2"></path><path d="M10.6 12.1l1.3 1.3"></path><path d="M12.1 10.6l1.3 1.3"></path></svg></span>
 					Matchups
 				</Link>
@@ -680,6 +680,7 @@ func Layout() Node {
 					overflow="ellipsis"
 					text={data.league.latest_announcement.body}
 				/>
+				<a href="/#commissioner-notes" data-gosx-link>Read full note</a>
 				<span class="announcement-banner__time mono">
 					{data.league.latest_announcement.posted_at}
 				</span>

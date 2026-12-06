@@ -397,8 +397,8 @@ func lineupAction(f ActionCenterFacts) *ActionCenterAction {
 	}
 	href := fmt.Sprintf("/team?week=%d", week)
 	if f.Lineup.Problems > 0 {
-		detail := fmt.Sprintf("%d lineup slot", f.Lineup.Problems) + pluralSuffix(f.Lineup.Problems) + " need attention before kickoff."
-		return &ActionCenterAction{ID: "lineup", Priority: ActionCenterPriorityDeadline, PriorityLabel: "BEFORE KICKOFF", Label: "Fix your lineup", Detail: detail, Href: href, DueAt: f.Lineup.FirstKickoff, HasDueAt: f.Lineup.HasFirstKickoff, DueLabel: "FIRST KICKOFF", Urgent: true, Primary: true}
+		detail := fmt.Sprintf("%d lineup slot", f.Lineup.Problems) + pluralSuffix(f.Lineup.Problems) + " need attention. Check each player's game lock."
+		return &ActionCenterAction{ID: "lineup", Priority: ActionCenterPriorityDeadline, PriorityLabel: "BEFORE KICKOFF", Label: "Fix your lineup", Detail: detail, Href: href, DueAt: f.Lineup.FirstKickoff, HasDueAt: f.Lineup.HasFirstKickoff, DueLabel: "PLAYER LOCK", Urgent: true, Primary: true}
 	}
 	return &ActionCenterAction{ID: "lineup-review", Priority: ActionCenterPriorityStable, PriorityLabel: actionCenterLabelOnTrack, Label: "Review your lineup", Detail: fmt.Sprintf("Week %d starters and bench are ready to review.", week), Href: href}
 }

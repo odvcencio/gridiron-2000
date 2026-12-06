@@ -433,6 +433,28 @@ func prepareTeamData(data map[string]any, request *http.Request) map[string]any 
 	return data
 }
 
+// prepareTeamFragmentData converts only the lineup and bench slices read by
+// TeamLineupRegion, omitting badge_grid and trophy_case work and accepting an
+// explicit CSRF token placeholder for deterministic fragment ETag hashing.
+func prepareTeamFragmentData(data map[string]any, request *http.Request, csrfToken string) map[string]any {
+	if starters, ok := data["starters"].([]map[string]any); ok {
+		for _, slot := range starters {
+			slot["matchup_ordinal"] = matchupOrdinal(stringField(slot, "matchup_chip"), stringField(slot, "matchup_tier"))
+		}
+	}
+	if bench, ok := data["bench"].([]map[string]any); ok {
+		teamID := ""
+		if team, ok := data["team"].(map[string]any); ok {
+			teamID = stringField(team, "id")
+		}
+		data["bench"] = rosterRowProps(bench, csrfToken, teamID, stringField(data, "week"), boolField(data, "team_terminal_roster_complete"))
+	}
+	data["lineup_fragment_interval"] = teamLineupFragmentInterval
+	data["lineup_fragment_url"] = teamLineupFragmentURL(data, request)
+	data["lineup_help_href"] = teamLineupHelpHref(request)
+	return data
+}
+
 func teamLineupReturnPath(request *http.Request) string {
 	values := url.Values{}
 	if request != nil && request.URL != nil {

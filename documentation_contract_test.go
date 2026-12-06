@@ -13,8 +13,8 @@ import (
 	"gridiron-2000/internal/league"
 )
 
-const currentGoSXVersion = "v0.57.1"
-const currentGoSXSum = "h1:d4BU1jmxbxYSe+zQYK9w/qq1tsGwNjCENLytH2+3GRY="
+const currentGoSXVersion = "v0.62.0"
+const currentGoSXSum = "h1:XpaftDsJkeR7uCKZr0VZvVBN9ldqAWCFqxXHBhHkU6U="
 
 const prohibitedReversedIdentityAlias = "IDENTITY_ALIASES=commissioner@example.com=" +
 	"commissioner.alias@example.org"

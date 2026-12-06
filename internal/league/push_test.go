@@ -146,3 +146,32 @@ func TestRecordAndSendAlsoPushesToEveryDeviceAndDropsGoneOnes(t *testing.T) {
 		t.Fatalf("subscriptions after a gone endpoint = %+v, want only the live one", subs)
 	}
 }
+
+func TestPushWorksWithoutEmailAndUsesActionableTradeContent(t *testing.T) {
+	now := time.Date(2026, 9, 10, 12, 0, 0, 0, time.UTC)
+	svc, _ := newNotifyTestService(t, now.Add(time.Hour), now)
+	svc.SetNotifier(nil, false)
+	if err := svc.store.SetPushSubscription("ash@example.com", PushSubscription{Endpoint: "https://push.example/live", P256dh: "p", Auth: "a"}, now); err != nil {
+		t.Fatal(err)
+	}
+	payloads := make(chan PushPayload, 2)
+	svc.SetPushConfig(PushConfig{PublicKey: "key"}, func(_ PushSubscription, p PushPayload) error { payloads <- p; return nil })
+	member := Member{Email: "ash@example.com"}
+	build := func() renderedNotification {
+		return svc.buildAnnouncement(Announcement{ID: "example", Body: "A trade needs your response."}, member)
+	}
+	state := svc.store.Snapshot()
+	receipt := svc.recordAndSend(state, member.Email, categoryTransactions, "tradeoffer:one:ash@example.com", now, build)
+	if receipt.Pushed != 1 || receipt.Queued != 0 {
+		t.Fatalf("push-only receipt = %+v", receipt)
+	}
+	svc.recordAndSend(state, member.Email, categoryTransactions, "tradeoffer:one:ash@example.com", now, build)
+	svc.waitForPush()
+	if len(payloads) != 1 {
+		t.Fatalf("push count = %d, want one", len(payloads))
+	}
+	got := <-payloads
+	if got.URL != "/trades" || !strings.Contains(got.Body, "A trade needs your response") {
+		t.Fatalf("payload = %+v", got)
+	}
+}

@@ -469,8 +469,11 @@ func (service *Service) IngestJSON(payload []byte) (bool, error) {
 		OccurredAt:    occurredAt,
 		ObservedAt:    observedAt,
 	}
-	service.notifySignal(signal)
-	return service.store.Apply(signal, event.Commit.Operation, cursor)
+	accepted, err := service.store.Apply(signal, event.Commit.Operation, cursor)
+	if accepted {
+		service.notifySignal(signal)
+	}
+	return accepted, err
 }
 
 // OnSignal registers cb to run, synchronously and in the ingest goroutine,

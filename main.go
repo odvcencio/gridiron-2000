@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"log"
 	"net/http"
@@ -385,13 +387,26 @@ func notificationSender(mailCfg mailer.Config) notify.Sender {
 			Text:           m.Text,
 			HTML:           m.HTML,
 			Tags:           map[string]string{"category": m.Category},
-			IdempotencyKey: m.Key,
+			IdempotencyKey: notificationProviderKey(m.Key),
 		})
 		if errors.Is(err, mailer.ErrSMTPTransport) {
 			return notify.Permanent(err)
 		}
+		if errors.Is(err, mailer.ErrRejected) {
+			return notify.Rejected(err)
+		}
 		return err
 	}
+}
+
+// Resend limits idempotency keys to 256 characters. Preserve existing keys
+// when possible, and use a stable digest for exceptionally long identities.
+func notificationProviderKey(key string) string {
+	if len(key) <= 256 {
+		return key
+	}
+	digest := sha256.Sum256([]byte(key))
+	return "gridiron/" + hex.EncodeToString(digest[:])
 }
 
 // fantasyPlayerSource adapts the fantasy pool to the league's PlayerSource.
@@ -448,8 +463,35 @@ func fantasyPlayerSource(pool *fantasy.Service) league.PlayerSource {
 // are Eastern. Final follows actual result/score presence, never elapsed time,
 // and a missing spread remains distinct from a real pick'em line of zero.
 func leagueScheduleSource(stats *openstats.Service) league.ScheduleSource {
+	var (
+		mu         sync.Mutex
+		cached     []league.GameInfo
+		provenance string
+		updatedAt  time.Time
+		count      int
+		populated  bool
+	)
 	return func() []league.GameInfo {
-		return leagueGamesFromScheduleSnapshot(stats.ScheduleSnapshot())
+		prov, upd, n := stats.ScheduleMetadata()
+		mu.Lock()
+		if populated && prov == provenance && upd.Equal(updatedAt) && n == count {
+			out := cached
+			mu.Unlock()
+			return out
+		}
+		mu.Unlock()
+
+		snap := stats.ScheduleSnapshot()
+		built := leagueGamesFromScheduleSnapshot(snap)
+
+		mu.Lock()
+		cached = built
+		provenance = snap.Provenance
+		updatedAt = snap.UpdatedAt
+		count = len(snap.Games)
+		populated = true
+		mu.Unlock()
+		return built
 	}
 }
 
@@ -506,15 +548,23 @@ func currentNFLWeekAt(games []openstats.ScheduleGame, now time.Time) int {
 	return largestWeek
 }
 
+var (
+	easternOnce sync.Once
+	easternLoc  *time.Location
+)
+
 // openStatsEastern resolves the league's game-time zone, falling back to
 // UTC when the tzdata lookup fails (the same fallback leagueScheduleSource
 // used inline before this helper existed).
 func openStatsEastern() *time.Location {
-	eastern, err := time.LoadLocation("America/New_York")
-	if err != nil {
-		return time.UTC
-	}
-	return eastern
+	easternOnce.Do(func() {
+		loc, err := time.LoadLocation("America/New_York")
+		if err != nil || loc == nil {
+			loc = time.UTC
+		}
+		easternLoc = loc
+	})
+	return easternLoc
 }
 
 // openStatsKickoff parses one schedule row's authoritative kickoff instant.

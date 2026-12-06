@@ -70,6 +70,7 @@ func TestDockerfileRetainsManifestReferencedTextLayoutAsset(t *testing.T) {
 	writeRuntime(assetFile, []byte(assetBody))
 	for _, name := range []string{
 		"bootstrap-feature-scene3d.fixture.js",
+		"bootstrap-feature-video.fixture.js",
 		"gosx-runtime.fixture.wasm",
 		"wasm_exec.fixture.js",
 		"standard-go-wasm_exec.fixture.js",
@@ -159,6 +160,7 @@ func TestDockerfileRetainsManifestReferencedTextLayoutAsset(t *testing.T) {
 	assertPresent(filepath.Join(runtimeDir, "keep-runtime.fixture.js"))
 	for _, name := range []string{
 		"bootstrap-feature-scene3d.fixture.js",
+		"bootstrap-feature-video.fixture.js",
 		"gosx-runtime.fixture.wasm",
 		"wasm_exec.fixture.js",
 		"standard-go-wasm_exec.fixture.js",

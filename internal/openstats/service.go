@@ -76,19 +76,65 @@ func ConfigFromEnv() Config {
 }
 
 type Service struct {
-	config     Config
-	client     *http.Client
-	now        func() time.Time
-	startOnce  sync.Once
-	mu         sync.RWMutex
-	running    bool
-	manifest   manifest
-	schedules  []ScheduleGame
-	stats      []PlayerWeekStat
-	statsPrev  []PlayerWeekStat
-	injuries   []InjuryReport
-	teamStats  []TeamWeekStat
-	puntEvents []PuntEvent
+	config           Config
+	client           *http.Client
+	now              func() time.Time
+	startOnce        sync.Once
+	mu               sync.RWMutex
+	running          bool
+	manifest         manifest
+	schedules        []ScheduleGame
+	schedulesByWeek  map[int][]ScheduleGame
+	stats            []PlayerWeekStat
+	statsByWeek      map[int][]PlayerWeekStat
+	statsPrev        []PlayerWeekStat
+	statsPrevByWeek  map[int][]PlayerWeekStat
+	injuries         []InjuryReport
+	injuriesByWeek   map[int][]InjuryReport
+	teamStats        []TeamWeekStat
+	teamStatsByWeek  map[int][]TeamWeekStat
+	puntEvents       []PuntEvent
+	puntEventsByWeek map[int][]PuntEvent
+}
+
+func indexSchedulesByWeek(rows []ScheduleGame) map[int][]ScheduleGame {
+	idx := make(map[int][]ScheduleGame, 20)
+	for _, r := range rows {
+		idx[r.Week] = append(idx[r.Week], r)
+	}
+	return idx
+}
+
+func indexPlayerStatsByWeek(rows []PlayerWeekStat) map[int][]PlayerWeekStat {
+	idx := make(map[int][]PlayerWeekStat, 20)
+	for _, r := range rows {
+		idx[r.Week] = append(idx[r.Week], r)
+	}
+	return idx
+}
+
+func indexInjuriesByWeek(rows []InjuryReport) map[int][]InjuryReport {
+	idx := make(map[int][]InjuryReport, 20)
+	for _, r := range rows {
+		idx[r.Week] = append(idx[r.Week], r)
+	}
+	return idx
+}
+
+func indexTeamStatsByWeek(rows []TeamWeekStat) map[int][]TeamWeekStat {
+	idx := make(map[int][]TeamWeekStat, 20)
+	for _, r := range rows {
+		idx[r.Week] = append(idx[r.Week], r)
+	}
+	return idx
+}
+
+func indexPuntEventsByWeek(rows []PuntEvent) map[int][]PuntEvent {
+	idx := make(map[int][]PuntEvent, 20)
+	for _, r := range rows {
+		idx[r.Week] = append(idx[r.Week], r)
+	}
+	return idx
 }
 
 var (
@@ -243,6 +289,12 @@ func (service *Service) Status() Status {
 func (service *Service) Games(week int) []ScheduleGame {
 	service.mu.RLock()
 	defer service.mu.RUnlock()
+	if week > 0 && service.schedulesByWeek != nil {
+		bucket := service.schedulesByWeek[week]
+		out := make([]ScheduleGame, len(bucket))
+		copy(out, bucket)
+		return out
+	}
 	out := make([]ScheduleGame, 0, len(service.schedules))
 	for _, game := range service.schedules {
 		if week > 0 && game.Week != week {
@@ -251,6 +303,19 @@ func (service *Service) Games(week int) []ScheduleGame {
 		out = append(out, game)
 	}
 	return out
+}
+
+// ScheduleMetadata returns lightweight provenance and row-count markers for
+// schedule memoization without copying the underlying game slice.
+func (service *Service) ScheduleMetadata() (provenance string, updatedAt time.Time, count int) {
+	service.mu.RLock()
+	defer service.mu.RUnlock()
+	status := service.manifest.Schedules
+	provenance = Attribution
+	if status.SHA256 != "" {
+		provenance += ":sha256:" + status.SHA256
+	}
+	return provenance, status.LastUpdated, len(service.schedules)
 }
 
 // ScheduleSnapshot returns the current schedule together with the source
@@ -279,23 +344,21 @@ func (service *Service) ScheduleSnapshot() ScheduleSnapshot {
 func (service *Service) PlayerStats(query PlayerQuery) []PlayerWeekStat {
 	service.mu.RLock()
 	defer service.mu.RUnlock()
-	return filterPlayerStats(service.stats, query)
+	rows := service.stats
+	if query.Week > 0 && service.statsByWeek != nil {
+		rows = service.statsByWeek[query.Week]
+	}
+	return filterPlayerStats(rows, query)
 }
 
-// PlayerStatsPrevSeason returns weekly player stat lines from the
-// mirrored PREVIOUS season ("player_stats_prev"), filtered the same way
-// PlayerStats filters the live season. It exists because
-// PlayerSeasonSummaries collapses the prior season into one row per
-// player with no per-week Opponent — useless for attributing a defense
-// against a specific week's game — while a season-long aggregate (main.
-// go's matchup-rank cache) needs exactly that per-week, per-opponent
-// granularity. Same 1000-row cap per call as PlayerStats: a caller that
-// needs a full season loops by week (each week's row count is well
-// under the cap), never trusting one Week:0 call for a whole season.
 func (service *Service) PlayerStatsPrevSeason(query PlayerQuery) []PlayerWeekStat {
 	service.mu.RLock()
 	defer service.mu.RUnlock()
-	return filterPlayerStats(service.statsPrev, query)
+	rows := service.statsPrev
+	if query.Week > 0 && service.statsPrevByWeek != nil {
+		rows = service.statsPrevByWeek[query.Week]
+	}
+	return filterPlayerStats(rows, query)
 }
 
 // filterPlayerStats applies query's filters to rows, shared by
@@ -345,8 +408,12 @@ func (service *Service) InjuryReports(query InjuryQuery) []InjuryReport {
 	}
 	playerID := strings.TrimSpace(query.PlayerID)
 	team := strings.ToUpper(strings.TrimSpace(query.Team))
-	out := make([]InjuryReport, 0, min(limit, len(service.injuries)))
-	for _, report := range service.injuries {
+	source := service.injuries
+	if query.Week > 0 && service.injuriesByWeek != nil {
+		source = service.injuriesByWeek[query.Week]
+	}
+	out := make([]InjuryReport, 0, min(limit, len(source)))
+	for _, report := range source {
 		if query.Week > 0 && report.Week != query.Week {
 			continue
 		}
@@ -377,8 +444,12 @@ func (service *Service) TeamStats(query TeamStatsQuery) []TeamWeekStat {
 		limit = 1000
 	}
 	team := strings.ToUpper(strings.TrimSpace(query.Team))
-	out := make([]TeamWeekStat, 0, min(limit, len(service.teamStats)))
-	for _, stat := range service.teamStats {
+	source := service.teamStats
+	if query.Week > 0 && service.teamStatsByWeek != nil {
+		source = service.teamStatsByWeek[query.Week]
+	}
+	out := make([]TeamWeekStat, 0, min(limit, len(source)))
+	for _, stat := range source {
 		if query.Week > 0 && stat.Week != query.Week {
 			continue
 		}
@@ -411,8 +482,12 @@ func (service *Service) PuntEvents(query PuntQuery) []PuntEvent {
 	}
 	punterID := strings.TrimSpace(query.PunterID)
 	team := strings.ToUpper(strings.TrimSpace(query.Team))
-	out := make([]PuntEvent, 0, min(limit, len(service.puntEvents)))
-	for _, event := range service.puntEvents {
+	source := service.puntEvents
+	if query.Week > 0 && service.puntEventsByWeek != nil {
+		source = service.puntEventsByWeek[query.Week]
+	}
+	out := make([]PuntEvent, 0, min(limit, len(source)))
+	for _, event := range source {
 		if query.Week > 0 && event.Week != query.Week {
 			continue
 		}
@@ -637,16 +712,22 @@ func (service *Service) setParsedLocked(dataset string, parsed any) {
 	switch dataset {
 	case "schedules":
 		service.schedules, _ = parsed.([]ScheduleGame)
+		service.schedulesByWeek = indexSchedulesByWeek(service.schedules)
 	case "player_stats":
 		service.stats, _ = parsed.([]PlayerWeekStat)
+		service.statsByWeek = indexPlayerStatsByWeek(service.stats)
 	case "player_stats_prev":
 		service.statsPrev, _ = parsed.([]PlayerWeekStat)
+		service.statsPrevByWeek = indexPlayerStatsByWeek(service.statsPrev)
 	case "injuries":
 		service.injuries, _ = parsed.([]InjuryReport)
+		service.injuriesByWeek = indexInjuriesByWeek(service.injuries)
 	case "team_stats":
 		service.teamStats, _ = parsed.([]TeamWeekStat)
+		service.teamStatsByWeek = indexTeamStatsByWeek(service.teamStats)
 	case "play_by_play":
 		service.puntEvents, _ = parsed.([]PuntEvent)
+		service.puntEventsByWeek = indexPuntEventsByWeek(service.puntEvents)
 	}
 }
 
@@ -740,6 +821,7 @@ func (service *Service) loadManifest() error {
 func (service *Service) loadCachedData() {
 	if games, err := parseSchedules(service.schedulePath(), service.config.Season); err == nil {
 		service.schedules = games
+		service.schedulesByWeek = indexSchedulesByWeek(games)
 		service.manifest.Schedules.Rows = len(games)
 		if service.manifest.Schedules.State == "waiting" {
 			service.manifest.Schedules.State = "ready"
@@ -747,6 +829,7 @@ func (service *Service) loadCachedData() {
 	}
 	if stats, err := parsePlayerStats(service.playerStatsPath(), service.config.Season); err == nil {
 		service.stats = stats
+		service.statsByWeek = indexPlayerStatsByWeek(stats)
 		service.manifest.PlayerStats.Rows = len(stats)
 		if service.manifest.PlayerStats.State == "waiting" {
 			service.manifest.PlayerStats.State = "ready"
@@ -754,6 +837,7 @@ func (service *Service) loadCachedData() {
 	}
 	if statsPrev, err := parsePlayerStats(service.playerStatsPrevPath(), service.config.Season-1); err == nil {
 		service.statsPrev = statsPrev
+		service.statsPrevByWeek = indexPlayerStatsByWeek(statsPrev)
 		service.manifest.PlayerStatsPrev.Rows = len(statsPrev)
 		if service.manifest.PlayerStatsPrev.State == "waiting" {
 			service.manifest.PlayerStatsPrev.State = "ready"
@@ -761,6 +845,7 @@ func (service *Service) loadCachedData() {
 	}
 	if injuries, err := parseInjuries(service.injuryPath(), service.config.Season); err == nil {
 		service.injuries = injuries
+		service.injuriesByWeek = indexInjuriesByWeek(injuries)
 		service.manifest.Injuries.Rows = len(injuries)
 		if service.manifest.Injuries.State == "waiting" {
 			service.manifest.Injuries.State = "ready"
@@ -768,6 +853,7 @@ func (service *Service) loadCachedData() {
 	}
 	if teamStats, err := parseTeamStats(service.teamStatsPath(), service.config.Season); err == nil {
 		service.teamStats = teamStats
+		service.teamStatsByWeek = indexTeamStatsByWeek(teamStats)
 		service.manifest.TeamStats.Rows = len(teamStats)
 		if service.manifest.TeamStats.State == "waiting" {
 			service.manifest.TeamStats.State = "ready"
@@ -775,6 +861,7 @@ func (service *Service) loadCachedData() {
 	}
 	if events, err := parsePlayByPlay(service.playByPlayPath(), service.config.Season); err == nil {
 		service.puntEvents = events
+		service.puntEventsByWeek = indexPuntEventsByWeek(events)
 		service.manifest.PlayByPlay.Rows = len(events)
 		if service.manifest.PlayByPlay.State == "waiting" {
 			service.manifest.PlayByPlay.State = "ready"

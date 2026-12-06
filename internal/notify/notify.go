@@ -1,13 +1,11 @@
-// Package notify is the delivery layer for the notification email system:
-// a bounded queue, one worker goroutine, a send throttle, and a
-// retry-once policy (design spec section 6.1). It is generic and imports
-// nothing from league or mailer; the league package renders messages with
-// emailkit, records the idempotency ledger, then enqueues here.
+// Package notify is the bounded, throttled email delivery worker. Durable
+// messages use outbox hooks; other callers retain the retry-once queue.
 package notify
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -19,6 +17,7 @@ import (
 // forty times over (spec section 6.1); Enqueue on a full queue drops the
 // message and logs it rather than blocking the caller.
 const queueCapacity = 256
+const urgentQueueCapacity = 64
 
 const (
 	// sendThrottle is the worker's pause between messages, keeping the
@@ -32,6 +31,17 @@ const (
 // wrapped (finding M3). Callers should not compare it directly; call
 // errors.Is(err, ErrPermanent).
 var ErrPermanent = errors.New("notify: permanent delivery error")
+
+// ErrRejected means the provider explicitly rejected the message, rather
+// than returning an ambiguous transport failure.
+var ErrRejected = errors.New("notify: provider rejected message")
+
+func Rejected(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %v", ErrRejected, err)
+}
 
 // permanentError marks a delivery error Queue.deliver must not retry.
 type permanentError struct{ err error }
@@ -62,6 +72,8 @@ type Message struct {
 	Subject  string
 	Text     string
 	HTML     string
+	Durable  bool // delivery state is owned by the configured outbox hooks
+	Urgent   bool // deadline-sensitive messages use a reserved worker buffer
 }
 
 // Sender delivers one message. The league package wires mailer.Config's
@@ -105,19 +117,16 @@ func realSleep(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// Queue is a bounded FIFO with one worker goroutine. Enqueue never blocks:
-// a full queue drops the message and logs it. The worker sleeps
-// sendThrottle between messages and retries a failed send once, after
-// retryDelay, unless the error is Permanent (finding M3), in which case it
-// does not retry at all. A second failure logs and drops. The idempotency
-// ledger entry is written by the caller before Enqueue (spec section 6.3),
-// so a dropped message is never silently resent later — it is simply
-// gone, and the log line is the only record.
+// Queue is a bounded FIFO with one worker. Durable messages that cannot fit
+// remain in the outbox; their retry timing is managed independently so one
+// failure does not block other mail. Non-durable messages retain the original
+// in-memory retry-once behavior.
 type Queue struct {
 	send Sender
 	logf func(string, ...any)
 
 	queue     chan Message
+	urgent    chan Message
 	startOnce sync.Once
 	// started reports whether Start has run. Enqueue reads it to log a
 	// one-time warning when a message arrives before the worker exists
@@ -130,7 +139,7 @@ type Queue struct {
 	warnedUnstarted atomic.Bool
 	// outstanding counts every message Enqueue has successfully buffered
 	// but deliver has not yet finished with (including any retry wait). It
-	// is incremented in the same call that sends onto the channel and
+	// is incremented before publishing to the channel and
 	// decremented only after delivery completes, so there is no window
 	// where a message is neither "in the channel" nor "counted in
 	// flight" — the gap len(queue)+inFlight would have between a channel
@@ -141,6 +150,11 @@ type Queue struct {
 	mu          sync.Mutex
 	lastError   string
 	lastErrorAt time.Time
+	hookMu      sync.Mutex
+	before      func(Message) (bool, error)
+	after       func(Message, error)
+	replaySafe  bool
+	queuedKeys  map[string]bool
 
 	// now and sleep are the injectable clock seam (mirrors league.Service's
 	// now field): tests replace them with a fake so the throttle and retry
@@ -156,12 +170,38 @@ func New(send Sender, logf func(string, ...any)) *Queue {
 		logf = func(string, ...any) {}
 	}
 	return &Queue{
-		send:  send,
-		logf:  logf,
-		queue: make(chan Message, queueCapacity),
-		now:   time.Now,
-		sleep: realSleep,
+		send:       send,
+		logf:       logf,
+		queue:      make(chan Message, queueCapacity),
+		urgent:     make(chan Message, urgentQueueCapacity),
+		queuedKeys: make(map[string]bool),
+		now:        time.Now,
+		sleep:      realSleep,
 	}
+}
+
+// SetOutboxHooks connects durable messages to their persisted lifecycle.
+// Configure before starting the queue. replaySafe means the transport can
+// safely retry an interrupted send using the message's idempotency key.
+func (q *Queue) SetOutboxHooks(before func(Message) (bool, error), after func(Message, error), replaySafe bool) {
+	q.hookMu.Lock()
+	defer q.hookMu.Unlock()
+	q.before, q.after, q.replaySafe = before, after, replaySafe
+}
+
+func (q *Queue) ReplaySafe() bool {
+	q.hookMu.Lock()
+	defer q.hookMu.Unlock()
+	return q.replaySafe
+}
+
+// ContainsDurable reports whether this worker owns the key in its buffer or
+// is currently delivering it. The outbox uses this to reconcile an outcome
+// that could not be persisted after a transport call.
+func (q *Queue) ContainsDurable(key string) bool {
+	q.hookMu.Lock()
+	defer q.hookMu.Unlock()
+	return q.queuedKeys[key]
 }
 
 // Start launches the worker goroutine once. Call it once from main.go,
@@ -174,26 +214,49 @@ func (q *Queue) Start(ctx context.Context) {
 	})
 }
 
-// Enqueue adds m to the queue without blocking. A full queue drops m and
-// logs it; the caller's persisted ledger entry (written before Enqueue)
-// already exists, so the message is never retried after a restart — the
-// drop is final, by design (spec section 6.1, 6.3). A message enqueued
-// before Start has run still buffers (a queue about to start must not
-// lose it), but the first such message logs a one-time warning so a
-// queue that never starts is not silently invisible (finding m2).
+// Enqueue adds m without blocking. A full buffer reports EnqueueDropped;
+// durable callers retain the message in their outbox for later replay.
+// Messages offered before Start buffer and trigger one warning.
 func (q *Queue) Enqueue(m Message) EnqueueResult {
 	if !q.started.Load() {
 		if !q.warnedUnstarted.Swap(true) {
 			q.logf("notify: message enqueued before Start; queued sends will not be delivered until the worker starts")
 		}
 	}
+	if m.Durable {
+		q.hookMu.Lock()
+		if q.queuedKeys[m.Key] {
+			q.hookMu.Unlock()
+			return EnqueueQueued
+		}
+		q.queuedKeys[m.Key] = true
+		q.hookMu.Unlock()
+	}
+	q.outstanding.Add(1)
+	buffer, capacity := q.queue, queueCapacity
+	if m.Urgent {
+		buffer, capacity = q.urgent, urgentQueueCapacity
+	}
 	select {
-	case q.queue <- m:
-		q.outstanding.Add(1)
+	case buffer <- m:
 		return EnqueueQueued
 	default:
-		q.logf("notify: queue full (capacity %d); dropping key=%s to=%s", queueCapacity, m.Key, m.To)
+		q.outstanding.Add(-1)
+		q.releaseKey(m)
+		if m.Durable {
+			q.logf("notify: queue full (capacity %d); deferring durable key=%s", capacity, m.Key)
+		} else {
+			q.logf("notify: queue full (capacity %d); dropping key=%s to=%s", capacity, m.Key, m.To)
+		}
 		return EnqueueDropped
+	}
+}
+
+func (q *Queue) releaseKey(m Message) {
+	if m.Durable {
+		q.hookMu.Lock()
+		delete(q.queuedKeys, m.Key)
+		q.hookMu.Unlock()
 	}
 }
 
@@ -211,7 +274,7 @@ func (q *Queue) LastError() (string, time.Time) {
 // 6.6). WP-E2 deliberately deferred this accessor until a caller needed
 // it; WP-E3's mail-health card is that caller.
 func (q *Queue) Depth() int {
-	return len(q.queue)
+	return len(q.queue) + len(q.urgent)
 }
 
 // Drain blocks until every already-enqueued message has been delivered or
@@ -245,61 +308,88 @@ func (q *Queue) recordError(err error) {
 	q.mu.Unlock()
 }
 
-// run is the one worker goroutine: dequeue, deliver (with its retry),
-// throttle, repeat. It exits when ctx is canceled.
+// run sends urgent work first and applies the throttle across both buffers.
 func (q *Queue) run(ctx context.Context) {
 	for {
+		// Prefer urgent work already waiting, while keeping FIFO order within
+		// each buffer. The throttle still applies across both buffers.
+		var m Message
 		select {
 		case <-ctx.Done():
 			return
-		case m := <-q.queue:
-			// loopguard.Tick: this goroutine (go q.run(ctx), Start above)
-			// has no caller to recover a panic for it, so one malformed
-			// message or provider response in deliver would otherwise
-			// crash the whole process, not just drop this one send (audit
-			// item 12). The outstanding decrement stays inside fn's own
-			// defer so it still runs on a recovered panic — a leaked
-			// outstanding count would otherwise make Drain wait out its
-			// full timeout for a message that will never complete.
-			loopguard.Tick(ctx, "notify.Queue", 0, func() {
-				defer q.outstanding.Add(-1)
-				q.deliver(ctx, m)
-			})
+		case m = <-q.urgent:
+		default:
 			select {
 			case <-ctx.Done():
 				return
-			default:
+			case m = <-q.urgent:
+			case m = <-q.queue:
 			}
-			q.sleep(ctx, sendThrottle)
 		}
+		// loopguard.Tick: this goroutine (go q.run(ctx), Start above)
+		// has no caller to recover a panic for it, so one malformed
+		// message or provider response in deliver would otherwise
+		// crash the whole process, not just drop this one send (audit
+		// item 12). The outstanding decrement stays inside fn's own
+		// defer so it still runs on a recovered panic — a leaked
+		// outstanding count would otherwise make Drain wait out its
+		// full timeout for a message that will never complete.
+		loopguard.Tick(ctx, "notify.Queue", 0, func() {
+			defer q.outstanding.Add(-1)
+			defer q.releaseKey(m)
+			q.hookMu.Lock()
+			before, after := q.before, q.after
+			q.hookMu.Unlock()
+			if m.Durable && before != nil {
+				ready, err := before(m)
+				if err != nil {
+					q.recordError(err)
+					q.logf("notify: outbox start failed: key=%s err=%v", m.Key, err)
+					return
+				}
+				if !ready {
+					return
+				}
+			}
+			err := q.deliver(ctx, m)
+			if m.Durable && after != nil {
+				after(m, err)
+			}
+		})
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+		q.sleep(ctx, sendThrottle)
 	}
 }
 
-// deliver sends m, retrying once after retryDelay on failure, unless the
-// error is Permanent (finding M3), in which case it does not retry at
-// all. A second failure is logged and the message is dropped; the first
-// failure alone still updates LastError so the admin panel reflects it
-// even if the retry then succeeds. The retry wait itself respects ctx
-// cancellation (finding m1): a shutdown drain that gives up waiting can
-// cut a message's retry short instead of holding it up to 30s past the
-// drain deadline.
-func (q *Queue) deliver(ctx context.Context, m Message) {
+// deliver makes one attempt for durable mail, leaving retry scheduling to
+// the outbox. Non-durable mail retains its single context-aware retry.
+func (q *Queue) deliver(ctx context.Context, m Message) error {
 	err := q.send(m)
 	if err == nil {
-		return
+		return nil
 	}
 	q.recordError(err)
-	if errors.Is(err, ErrPermanent) {
+	if m.Durable {
+		// The outbox schedules this retry independently, so one failing
+		// provider request does not block every later message for 30s.
+		return err
+	}
+	if errors.Is(err, ErrPermanent) || errors.Is(err, ErrRejected) {
 		q.logf("notify: send failed (permanent, no retry): key=%s to=%s err=%v", m.Key, m.To, err)
-		return
+		return err
 	}
 	if !q.sleep(ctx, retryDelay) {
 		q.logf("notify: shutdown during retry wait: key=%s to=%s left undelivered", m.Key, m.To)
-		return
+		return err
 	}
 	err = q.send(m)
 	if err != nil {
 		q.recordError(err)
 		q.logf("notify: send failed twice: key=%s to=%s err=%v", m.Key, m.To, err)
 	}
+	return err
 }

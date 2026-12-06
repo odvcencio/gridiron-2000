@@ -110,10 +110,10 @@ func (c *trophyContext) stateIsComplete() bool { return c.state.Phase == PhaseSe
 // ManagerTrophyStrip is the signed-in manager's compact case. Co-managers
 // share fantasy achievements and retain their own independent Pick'em wins.
 func (s *Service) ManagerTrophyStrip(r *http.Request) map[string]any {
-	viewer := s.Viewer(r)
+	state := s.store.Snapshot()
+	viewer := s.viewerForSnapshot(r, state)
 	signedIn, _ := viewer["signed_in"].(bool)
 	email, _ := viewer["email"].(string)
-	state := s.store.Snapshot()
 	var rows []TrophyRowView
 	var owned []TrophyAward
 	if signedIn {

@@ -63,6 +63,7 @@ func loadStylesheetAsset(root string) (*stylesheetAsset, error) {
 		name := string(fontURLPattern.FindSubmatch(match)[1])
 		return []byte("url(" + hashedPublicAssetHref(root, "fonts/"+name) + ")")
 	})
+	body = minifyStylesheetWhitespace(body)
 	sum := sha256.Sum256(body)
 	hash := hex.EncodeToString(sum[:8])
 	return &stylesheetAsset{
@@ -124,6 +125,67 @@ func collapseBlankLines(src []byte) []byte {
 	return append(joined, '\n')
 }
 
+// minifyStylesheetWhitespace collapses runs of ASCII whitespace outside string
+// literals to single spaces and removes non-semantic whitespace around block
+// delimiters ({, }, ;), preserving selector combinators, calc() operators, and
+// quoted values.
+func minifyStylesheetWhitespace(src []byte) []byte {
+	out := make([]byte, 0, len(src)*4/5)
+	var quote byte
+	pendingSpace := false
+	for i := 0; i < len(src); i++ {
+		c := src[i]
+		if quote != 0 {
+			out = append(out, c)
+			if c == '\\' && i+1 < len(src) {
+				i++
+				out = append(out, src[i])
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			if pendingSpace && len(out) > 0 {
+				last := out[len(out)-1]
+				if last != '{' && last != '}' && last != ';' {
+					out = append(out, ' ')
+				}
+			}
+			pendingSpace = false
+			quote = c
+			out = append(out, c)
+			continue
+		}
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			pendingSpace = true
+			continue
+		}
+		if c == '{' || c == '}' {
+			pendingSpace = false
+			out = append(out, c)
+			continue
+		}
+		if c == ';' {
+			if pendingSpace && len(out) > 0 && out[len(out)-1] == ':' {
+				out = append(out, ' ')
+			}
+			pendingSpace = false
+			out = append(out, c)
+			continue
+		}
+		if pendingSpace && len(out) > 0 {
+			last := out[len(out)-1]
+			if last != '{' && last != '}' && last != ';' {
+				out = append(out, ' ')
+			}
+		}
+		pendingSpace = false
+		out = append(out, c)
+	}
+	return out
+}
+
 // middleware serves the processed stylesheet for GET/HEAD /styles.css and
 // passes every other request through. Cache policy mirrors App.servePublic:
 // a request carrying the "?v=" hash is immutable for a year; an unversioned
@@ -177,4 +239,55 @@ func fontPreloadLinks(root string) []server.LinkTag {
 		})
 	}
 	return links
+}
+
+type manifestStaticAsset struct {
+	body []byte
+	href string
+	etag string
+}
+
+const manifestPublicName = "manifest.webmanifest"
+
+func loadManifestAsset(root string) *manifestStaticAsset {
+	body, err := os.ReadFile(filepath.Join(root, "public", manifestPublicName))
+	if err != nil {
+		return nil
+	}
+	sum := sha256.Sum256(body)
+	hash := hex.EncodeToString(sum[:8])
+	return &manifestStaticAsset{
+		body: body,
+		href: server.AssetURL(manifestPublicName) + "?v=" + hash,
+		etag: strconv.Quote(hash),
+	}
+}
+
+func (a *manifestStaticAsset) middleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a == nil || r.URL.Path != "/"+manifestPublicName || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		h := w.Header()
+		h.Set("Content-Type", "application/manifest+json; charset=utf-8")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("ETag", a.etag)
+		if r.URL.Query().Get("v") != "" {
+			h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			h.Set("Cache-Control", "public, max-age=0, must-revalidate")
+		}
+		for _, candidate := range strings.Split(r.Header.Get("If-None-Match"), ",") {
+			if strings.TrimSpace(candidate) == a.etag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		_, _ = w.Write(a.body)
+	})
 }

@@ -52,8 +52,8 @@ var notificationPreferenceCopy = map[string]struct {
 	},
 	categoryPickem: {
 		label:       "Pick'em",
-		description: "Pick'em reminders activate after your first pick or when you explicitly choose On here. Completed slates send a results recap.",
-		delivery:    "Reminders after activation and slate results",
+		description: "Pick'em reminders activate after your first pick or when you explicitly choose On here: before Thursday's opener and on Saturday evening if games remain unpicked. Completed slates send a results recap.",
+		delivery:    "Pre-Thursday & Saturday-evening reminders (after activation) and slate results",
 	},
 	categoryWeeklyRecap: {
 		label:       "Weekly recap",
@@ -142,6 +142,16 @@ func (s *Service) NotificationSettingsData(r *http.Request) map[string]any {
 	}
 	state := s.store.Snapshot()
 	prefs := state.NotifyPrefs[owner]
+	// An untouched Pick'em preference does not activate reminders until the
+	// first pick. Display that effective state rather than the catalog default.
+	if _, set := prefs[categoryPickem]; !set && len(state.Pickems[normalizeEmail(owner)]) == 0 {
+		copyPrefs := make(map[string]bool, len(prefs)+1)
+		for category, enabled := range prefs {
+			copyPrefs[category] = enabled
+		}
+		copyPrefs[categoryPickem] = false
+		prefs = copyPrefs
+	}
 	hasIdentity := signedIn && strings.TrimSpace(owner) != ""
 	readOnly := s.demoMode || !hasIdentity
 	draftPreferences := notificationPreferenceViews([]string{categoryDraftReminders, categoryDraftLive, categoryDraftRecap}, prefs, !readOnly)
@@ -161,14 +171,14 @@ func (s *Service) NotificationSettingsData(r *http.Request) map[string]any {
 	} else if !hasIdentity {
 		readOnlyReason = "Sign in to save notification preferences."
 	}
-	deliveryReady := s.notifyReady()
+	deliveryReady := s.mailReady()
 	deliveryMessage := "Email delivery is not configured. Your choices are saved and take effect if the commissioner enables email."
 	if deliveryReady {
-		deliveryMessage = "Email delivery is configured. Changes apply to future alerts; mail already queued may still arrive."
+		deliveryMessage = "Email is configured; inbox delivery is not verified. Changes apply to future alerts; mail already queued may still arrive."
 	}
 	return map[string]any{
 		"viewer":                 viewer,
-		"league":                 s.leagueMapForViewer(r),
+		"league":                 s.leagueMapForSnapshot(r, state),
 		"email":                  owner,
 		"has_email":              owner != "",
 		"signed_in":              signedIn,
@@ -257,10 +267,5 @@ func (s *Service) TeamHasSavedLineupThisWeek(teamID string) bool {
 		return false
 	}
 	week := s.NormalizeLineupWeek("")
-	snapshot := s.store.Snapshot()
-	byWeek, ok := snapshot.Lineups[teamID]
-	if !ok {
-		return false
-	}
-	return len(byWeek[week]) > 0
+	return s.store.hasSavedLineup(teamID, week)
 }

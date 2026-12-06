@@ -293,14 +293,6 @@ func submitPickemLockQANativeTeam(t *testing.T, ctx context.Context, gameID stri
 	}
 }
 
-func openPickemLockQAMarketDetails(t *testing.T, ctx context.Context, gameID string) {
-	t.Helper()
-	selector := fmt.Sprintf(`#game-%s .pickem-market__provenance > summary`, gameID)
-	if err := chromedp.Run(ctx, chromedp.Click(selector, chromedp.ByQuery)); err != nil {
-		t.Fatalf("open Pick'em line details for %s: %v", gameID, err)
-	}
-}
-
 func pickemLockQARowText(t *testing.T, ctx context.Context, gameID string) string {
 	t.Helper()
 	expression := fmt.Sprintf(`(function(){var e=document.getElementById("game-%s");return e ? (e.innerText || e.textContent || '') : '';})()`, gameID)
@@ -418,8 +410,7 @@ func TestBrowserPickemLockTransitionAndFinalOutcomes(t *testing.T) {
 			}
 			waitPickemLockQAMarketFreeze(t, ctx, child)
 			assertPickemLockQARowContains(t, ctx, "g-win", "FROZEN LINE", "LOCKED · IN PROGRESS")
-			openPickemLockQAMarketDetails(t, ctx, "g-loss")
-			assertPickemLockQARowContains(t, ctx, "g-loss", "FROZEN LINE", "KC +3.5", "DEN -3.5", "AS OF", "VEGAS MARKET VIA NFLVERSE")
+			assertPickemLockQARowContains(t, ctx, "g-loss", "FROZEN LINE", "KC +3.5", "DEN -3.5")
 			assertPickemLockQAOverflow(t, ctx, viewport, "Thursday-freeze")
 
 			// Change the later game's pick before its own lock through the

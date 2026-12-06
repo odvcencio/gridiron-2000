@@ -547,6 +547,7 @@ func (s *Service) AdminData(r *http.Request) map[string]any {
 		"previous_pick_token":    draftPreviousPickToken(state),
 		"pool":                   s.poolStatusMap(),
 		"mail_enabled":           mailer.FromEnv().Enabled(),
+		"notifications_enabled":  s.notifyReady(),
 		"invite_preview":         map[string]any{"subject": previewSubject, "body": previewText, "html": previewHTML},
 		// Draft clock card: armed/paused state, both deadlines, and where
 		// the duration comes from (env default or a commissioner override).
@@ -556,7 +557,7 @@ func (s *Service) AdminData(r *http.Request) map[string]any {
 		// are wired and enabled, queue depth, the last transport failure,
 		// and how many sends landed in the last 24 hours.
 		"mail":   s.notifyMailMap(now),
-		"league": s.leagueMapForViewer(r),
+		"league": s.leagueMapForSnapshot(r, state),
 		// config_source shows which league.json is live (productization
 		// spec section 3.4): "defaults" on an unconfigured checkout, or
 		// "file:<path>" once one loads. is_default_config drives the
@@ -1454,11 +1455,11 @@ const inviteEmailHTMLTemplate = `<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>%s</title>
 </head>
-<body style="margin:0; padding:0; background-color:#070A16;">
+<body style="margin:0; padding:0; overflow-wrap:anywhere; word-break:break-word; background-color:#070A16;">
 <table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="width:100%%; background-color:#070A16; margin:0; padding:0;">
 <tr>
 <td align="center" style="padding:32px 16px;">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px; max-width:600px; background-color:#0B1024; border:1px solid #26305A; border-radius:4px;">
+<table role="presentation" width="100%%" cellpadding="0" cellspacing="0" border="0" style="width:100%%; max-width:600px; background-color:#0B1024; border:1px solid #26305A; border-radius:4px;">
 <tr>
 <td style="padding:24px 32px 20px 32px; border-bottom:1px solid #26305A;">
 <table role="presentation" cellpadding="0" cellspacing="0" border="0">
@@ -1528,7 +1529,7 @@ const inviteEmailHTMLTemplate = `<!DOCTYPE html>
 <tr>
 <td style="padding:28px 32px 32px 32px;">
 <div style="border-top:1px solid #26305A; padding-top:20px; color:#C2CAE1; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif; font-size:14px;">&mdash; The Commissioner</div>
-<div style="color:#5C6690; font-family:'SFMono-Regular',Consolas,Menlo,monospace; font-size:10px; letter-spacing:0.04em; text-transform:uppercase; margin-top:10px;">%s</div>
+<div style="color:#8995B8; font-family:'SFMono-Regular',Consolas,Menlo,monospace; font-size:11px; letter-spacing:0.04em; text-transform:uppercase; margin-top:10px;">%s</div>
 </td>
 </tr>
 </table>

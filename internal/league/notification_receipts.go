@@ -3,12 +3,13 @@ package league
 import "gridiron-2000/internal/notify"
 
 // NotificationReceipt is the PII-free outcome of one notification batch.
-// Queued means accepted by the bounded in-process queue; it does not mean
-// delivered. A ledger entry is durable before a message is offered to that
-// queue, so QueueDrops explicitly reports the at-most-once gap.
+// Queued means durably accepted for email delivery; it does not mean the
+// provider or recipient accepted it. Pushed counts recipients whose device
+// notifications were dispatched asynchronously, not confirmed deliveries.
 type NotificationReceipt struct {
 	Requested            int  `json:"requested"`
 	Queued               int  `json:"queued"`
+	Pushed               int  `json:"push_queued"`
 	PreferenceSuppressed int  `json:"preference_suppressed"`
 	AlreadyRecorded      int  `json:"already_recorded"`
 	LedgerFailures       int  `json:"ledger_failures"`
@@ -20,6 +21,7 @@ type NotificationReceipt struct {
 func (r *NotificationReceipt) merge(other NotificationReceipt) {
 	r.Requested += other.Requested
 	r.Queued += other.Queued
+	r.Pushed += other.Pushed
 	r.PreferenceSuppressed += other.PreferenceSuppressed
 	r.AlreadyRecorded += other.AlreadyRecorded
 	r.LedgerFailures += other.LedgerFailures

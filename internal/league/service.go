@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -229,8 +228,10 @@ type Service struct {
 	// override pattern as avatarRoot/defaultBadgeRoot above. badgeArt
 	// caches tinted, PNG-encoded badge renders keyed by motif+tone; see
 	// tintedBadgePNG.
-	motifRoot string
-	badgeArt  badgeArtCache
+	motifRoot  string
+	badgeArt   badgeArtCache
+	motifMasks motifMaskCache
+	fpCache    fingerprintStateCache
 
 	// draftQueue is the single-consumer dispatch channel SetDraftEventSink
 	// installs and StopDraftEvents tears down; nil until a sink is wired,
@@ -1077,17 +1078,31 @@ func (s *Service) SetNotifier(queue *notify.Queue, transportEnabled bool) {
 	s.notifyQueue = queue
 	s.notifyTransportEnabled = transportEnabled
 	s.poolMu.Unlock()
+	if queue != nil {
+		queue.SetOutboxHooks(func(m notify.Message) (bool, error) {
+			return s.store.beginNotification(m.Key, s.clock(), queue.ReplaySafe())
+		}, func(m notify.Message, err error) {
+			if persistErr := s.store.finishNotification(m.Key, s.clock(), err); persistErr != nil {
+				log.Printf("notify: persist delivery outcome: key=%s err=%v", m.Key, persistErr)
+			}
+		}, queue.ReplaySafe())
+	}
 }
 
-// notifyReady reports whether notification hooks may build, record, or
-// send: the queue is wired and its mail transport is enabled. league.json's
-// notifications.enabled adds a second gate in a later work package
-// (WP-E5); config.go does not exist yet, so this check stands alone for
-// now (design spec section 6.6, 7.1).
-func (s *Service) notifyReady() bool {
+// mailReady reports whether the email transport is configured.
+func (s *Service) mailReady() bool {
 	s.poolMu.Lock()
 	ready := s.notifyQueue != nil && s.notifyTransportEnabled
 	s.poolMu.Unlock()
+	return ready
+}
+
+// notifyReady includes push, which can operate independently of email.
+func (s *Service) notifyReady() bool {
+	if s.mailReady() {
+		return true
+	}
+	_, _, ready := s.pushConfigured()
 	return ready
 }
 
@@ -1112,55 +1127,164 @@ func (s *Service) PageFingerprint(poolVersion int64) string {
 	return s.stateFingerprint(poolVersion, false)
 }
 
+type fingerprintStateCache struct {
+	mu           sync.Mutex
+	gen          uint64
+	tz           string
+	procTime     string
+	clearDays    int
+	tradeDL      string
+	dropClears   []cachedDropClear
+	avatarDigest string
+	presenceKeys map[string][]string
+}
+
+func (s *Service) cachedFingerprintMeta(gen uint64) ([]cachedDropClear, string, map[string][]string) {
+	s.fpCache.mu.Lock()
+	if s.fpCache.gen == gen &&
+		s.fpCache.tz == s.cfg.Timezone &&
+		s.fpCache.procTime == s.cfg.Waivers.ProcessTime &&
+		s.fpCache.clearDays == s.cfg.Waivers.ClearDays &&
+		s.fpCache.tradeDL == s.cfg.Trades.Deadline &&
+		s.fpCache.presenceKeys != nil {
+		drops := s.fpCache.dropClears
+		avatars := s.fpCache.avatarDigest
+		pKeys := s.fpCache.presenceKeys
+		s.fpCache.mu.Unlock()
+		return drops, avatars, pKeys
+	}
+	s.fpCache.mu.Unlock()
+
+	state := s.store.Snapshot()
+	drops := buildCachedDropClears(state, s.cfg)
+	avatars := s.avatarDigest()
+	order := defaultTeamIDs()
+	pKeys := make(map[string][]string, len(order))
+	for _, teamID := range order {
+		pKeys[teamID] = s.presenceKeysForTeam(state, teamID)
+	}
+
+	s.fpCache.mu.Lock()
+	s.fpCache.gen = gen
+	s.fpCache.tz = s.cfg.Timezone
+	s.fpCache.procTime = s.cfg.Waivers.ProcessTime
+	s.fpCache.clearDays = s.cfg.Waivers.ClearDays
+	s.fpCache.tradeDL = s.cfg.Trades.Deadline
+	s.fpCache.dropClears = drops
+	s.fpCache.avatarDigest = avatars
+	s.fpCache.presenceKeys = pKeys
+	s.fpCache.mu.Unlock()
+	return drops, avatars, pKeys
+}
+
+func (s *Service) presenceDigestFromKeys(keysByTeam map[string][]string, now time.Time) string {
+	order := defaultTeamIDs()
+	var b strings.Builder
+	b.Grow(len(order) * 16)
+	for i, teamID := range order {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(teamID)
+		b.WriteByte('=')
+		keys := keysByTeam[teamID]
+		if len(keys) == 0 {
+			b.WriteString("unclaimed")
+			continue
+		}
+		best := "not_seen"
+		bestRank := 0
+		var bestSeen time.Time
+		for _, key := range keys {
+			seenAt, seen := s.presence.seen(key)
+			stateLabel := presenceStateSince(seenAt, seen, now, s.presence.startedAt)
+			rank := 0
+			switch stateLabel {
+			case "away":
+				rank = 1
+			case "idle":
+				rank = 2
+			case "here":
+				rank = 3
+			}
+			if rank > bestRank || (rank == bestRank && !seenAt.IsZero() && (bestSeen.IsZero() || seenAt.After(bestSeen))) {
+				best, bestRank, bestSeen = stateLabel, rank, seenAt
+			}
+		}
+		b.WriteString(best)
+	}
+	return b.String()
+}
+
 func (s *Service) stateFingerprint(poolVersion int64, includeLive bool) string {
 	now := s.clock()
-	state := s.store.Snapshot()
-	encoded, err := json.Marshal(state)
-	if err != nil {
-		encoded = []byte(err.Error())
-	}
-	suffix := fmt.Sprintf("|pool:%d", poolVersion)
+	encoded, gen, draftAtOverride, _ := s.store.stateEncoding()
+	drops, avatars, pKeys := s.cachedFingerprintMeta(gen)
+
+	var suffix strings.Builder
+	suffix.Grow(192)
+	suffix.WriteString("|pool:")
+	suffix.WriteString(strconv.FormatInt(poolVersion, 10))
 	if includeLive {
-		suffix += "|presence:" + s.presenceDigest(state, now)
+		suffix.WriteString("|presence:")
+		suffix.WriteString(s.presenceDigestFromKeys(pKeys, now))
 	}
-	// Preseason Blitz live scores are never persisted in league state
-	// (design spec section 4.4): a poll must not rewrite the state file and
-	// churn every other fingerprint reader. Appending the source's own
-	// version here is what lets a live-stat update reach browsers through
-	// their shared fingerprint synchronization paths (F14).
-	// blitzFn and liveVersionFn are read together under one poolMu hold
-	// (round-2 review of commit a3bf24a, finding 4) rather than two
-	// separate locks — s.liveVersion() would have taken poolMu a second
-	// time right after this block released it.
 	s.poolMu.Lock()
 	blitzSource := s.blitzFn
 	liveVersionSource := s.liveVersionFn
 	s.poolMu.Unlock()
 	var blitzGames []BlitzGame
 	if blitzSource != nil {
-		// Pulled once and handed to boundaryDigest below, so a single
-		// fingerprint never copies the Blitz snapshot twice.
 		snapshot := blitzSource()
 		blitzGames = snapshot.Games
-		suffix += fmt.Sprintf("|blitz:%d", snapshot.Version)
+		suffix.WriteString("|blitz:")
+		suffix.WriteString(strconv.FormatInt(snapshot.Version, 10))
 	}
-	// Live box-score rows are never persisted either (A2); the poller
-	// version is the only thing that tells a page a score moved.
 	if includeLive && liveVersionSource != nil {
-		suffix += fmt.Sprintf("|live:%d", liveVersionSource())
+		suffix.WriteString("|live:")
+		suffix.WriteString(strconv.FormatInt(liveVersionSource(), 10))
 	}
-	// Every clock-driven boundary the UI renders: kickoffs, the draft
-	// start, the trade deadline, and the Blitz slate locks. A version
-	// counter cannot carry these — nothing fetches or writes at the
-	// instant a deadline passes.
-	suffix += "|bounds:" + s.boundaryDigestForState(state, now, blitzGames)
-	// Avatar files live on disk, outside PersistedState, so a plain
-	// json.Marshal(state) above never changes when one is uploaded or
-	// reset; the digest is what lets an open page's poll notice (design
-	// decision 5). See avatarDigest.
-	suffix += fmt.Sprintf("|avatars:%s", s.avatarDigest())
-	digest := sha256.Sum256(append(encoded, []byte(suffix)...))
-	return hex.EncodeToString(digest[:8])
+	draftAt := s.draftAt
+	if !draftAtOverride.IsZero() {
+		draftAt = draftAtOverride
+	}
+	games := s.schedule()
+	started, final := 0, 0
+	for _, game := range games {
+		if !now.Before(game.Kickoff) {
+			started++
+		}
+		if game.Final {
+			final++
+		}
+	}
+	suffix.WriteString("|bounds:sched:")
+	suffix.WriteString(strconv.Itoa(started))
+	suffix.WriteByte('/')
+	suffix.WriteString(strconv.Itoa(final))
+	suffix.WriteString("|draft:")
+	suffix.WriteString(boundaryFlag(!now.Before(draftAt)))
+	if deadline, ok := parseTradeDeadline(s.cfg); ok {
+		suffix.WriteString("|trade:")
+		suffix.WriteString(boundaryFlag(!now.Before(deadline)))
+	}
+	suffix.WriteByte('|')
+	suffix.WriteString(evalCachedDropClears(drops, s.cfg, games, now))
+	suffix.WriteByte('|')
+	suffix.WriteString(waiverGameWeekBoundaryDigest(s.cfg, games, now))
+	if len(blitzGames) > 0 {
+		suffix.WriteString("|blitz:")
+		suffix.WriteString(blitzLockDigest(blitzGames, now))
+	}
+	suffix.WriteString("|avatars:")
+	suffix.WriteString(avatars)
+
+	h := sha256.New()
+	_, _ = h.Write(encoded)
+	_, _ = h.Write([]byte(suffix.String()))
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return hex.EncodeToString(sum[:8])
 }
 
 // PlayerPoolStatus is the typed source-of-truth seam shared by manager pool
@@ -1764,8 +1888,7 @@ func (s *Service) BindCoManagerOnSignIn(email, name string) (member Member, boun
 // person's own explicit choice.
 func (s *Service) HasPendingCoManagerInvite(email string) bool {
 	email = s.identityResolver.Resolve(email)
-	_, pending := s.store.Snapshot().CoInvites[email]
-	return pending
+	return s.store.hasPendingCoInvite(email)
 }
 
 // ConfirmCoManagerJoin binds the CURRENT signed-in identity's own pending
@@ -1942,7 +2065,7 @@ func (s *Service) SignupData(r *http.Request) map[string]any {
 		"identity_available": identityAvailable,
 		"identity_error":     identityError,
 		"public_entry":       publicEntryData(s.publicEntryViewForViewerState(r, viewer, state)),
-		"league":             s.leagueMapForViewer(r),
+		"league":             s.leagueMapForSnapshot(r, state),
 		"league_mode":        s.cfg.ModeLabel,
 	}
 }
@@ -2348,7 +2471,7 @@ func (s *Service) MatchupsData(ctx context.Context, r *http.Request) map[string]
 		"focus_clear_label":  focusClearLabel,
 		"status_line":        s.matchupStatusLine(live),
 		"leaders":            s.leaderMaps(),
-		"league":             s.leagueMapForViewer(r),
+		"league":             s.leagueMapForSnapshot(r, state),
 		"week":               selectedWeek,
 		"live_src":           liveSrc,
 		"current_week":       currentWeek,
@@ -3905,7 +4028,7 @@ func (s *Service) draftData(r *http.Request, readOnly bool, includeHistory bool)
 		"previous_pick_summary": s.previousPickSummary(state),
 		"current_pick_token":    draftCurrentPickToken(state),
 		"previous_pick_token":   draftPreviousPickToken(state),
-		"league":                s.leagueMapForViewer(r),
+		"league":                s.leagueMapForSnapshot(r, state),
 		"matchup_source_label":  matchupLabel,
 		"has_matchup_source":    hasMatchupLabel,
 		"picks_total":           picksTotal,
@@ -4631,7 +4754,7 @@ func (s *Service) ToggleAutopick(r *http.Request, requestedTeam string) (bool, s
 	if err != nil {
 		return false, "", err
 	}
-	on := !s.store.Snapshot().Autopick[teamID]
+	on := !s.store.autopickEnabled(teamID)
 	if err := s.store.SetAutopick(teamID, on); err != nil {
 		return false, "", err
 	}
@@ -4719,7 +4842,7 @@ func (s *Service) actingTeam(r *http.Request, requested string) (string, error) 
 // draftIsLive reports the persisted commissioner-controlled lifecycle.
 // The scheduled timestamp is deliberately not an authorization source.
 func (s *Service) draftIsLive(_ time.Time) bool {
-	return s.store.Snapshot().DraftStarted || s.store.draftLifecycleBypass
+	return s.store.draftStarted() || s.store.draftLifecycleBypass
 }
 
 func (s *Service) draftSummary(now time.Time) map[string]any {
@@ -4734,7 +4857,7 @@ func (s *Service) draftSummaryForState(now time.Time, state PersistedState) map[
 	draftAt := s.EffectiveDraftAt(state)
 	location := s.draftTZ
 	if location == nil {
-		location, _ = time.LoadLocation(DefaultDraftTZ)
+		location, _ = cachedLoadLocation(DefaultDraftTZ)
 	}
 	local := draftAt.In(location)
 	timezone := strings.TrimSpace(s.cfg.Timezone)
@@ -4990,7 +5113,7 @@ func (s *Service) heroKicker() string {
 // showed "League play begins NFL week 1 · January 8" for a season that was
 // never actually scheduled.
 func (s *Service) seasonOpenLine() string {
-	return s.seasonOpenLineForSchedule(s.store.Snapshot().Schedule, s.clock())
+	return s.seasonOpenLineForSchedule(s.store.scheduleSnapshot(), s.clock())
 }
 
 func (s *Service) seasonOpenLineForSchedule(schedule *SeasonSchedule, now time.Time) string {
@@ -5943,10 +6066,10 @@ func (s *Service) matchupLocation() *time.Location {
 	if s.draftTZ != nil {
 		return s.draftTZ
 	}
-	if location, err := time.LoadLocation(strings.TrimSpace(s.cfg.Timezone)); err == nil && location != nil {
+	if location, err := cachedLoadLocation(strings.TrimSpace(s.cfg.Timezone)); err == nil && location != nil {
 		return location
 	}
-	location, err := time.LoadLocation(DefaultDraftTZ)
+	location, err := cachedLoadLocation(DefaultDraftTZ)
 	if err != nil || location == nil {
 		return time.UTC
 	}
@@ -6942,7 +7065,7 @@ func (s *Service) zoneOccupantRows(players []Player, scoringValues map[string]fl
 func (s *Service) irDeadlineLabel(kickoff time.Time) string {
 	location := s.draftTZ
 	if location == nil {
-		location, _ = time.LoadLocation(DefaultDraftTZ)
+		location, _ = cachedLoadLocation(DefaultDraftTZ)
 	}
 	return kickoff.In(location).Format("Mon Jan 2, 3:04 PM MST")
 }
@@ -7583,7 +7706,7 @@ func (s *Service) actionCenterDataForSnapshot(r *http.Request, state PersistedSt
 			general, _, _ := splitRosterZones(state, teamID, roster)
 			lineup := effectiveLineupWithState(CurrentRoster(), general, state, teamID, week, games, now)
 			problems := lineupProblems(lineup, games, now)
-			first, ok := firstKickoff(games, week)
+			first, ok := nextProblemPlayerLock(lineup, games, now)
 			facts.Lineup = ActionCenterLineupFacts{Week: week, Problems: len(problems), FirstKickoff: first, HasFirstKickoff: ok}
 			for _, alert := range s.irHealedAlerts(state, teamID, games, now) {
 				facts.IR.Healed++

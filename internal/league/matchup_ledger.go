@@ -591,7 +591,7 @@ func (s *Service) SeasonPointsText(state PersistedState, player Player) string {
 		return "—"
 	}
 	source := s.weekStatsSource()
-	values := s.currentScoringValues()
+	values := scoringValuesForState(state)
 	key := playerStatKey(player)
 	total := 0.0
 	closedWeeks := 0
@@ -612,6 +612,37 @@ func (s *Service) SeasonPointsText(state PersistedState, player Player) string {
 		return "—"
 	}
 	return fmt.Sprintf("%.1f", total)
+}
+
+func (s *Service) seasonPointsByKeyForState(state PersistedState) (map[string]float64, bool) {
+	if state.Schedule == nil {
+		return nil, false
+	}
+	source := s.weekStatsSource()
+	values := scoringValuesForState(state)
+	var totals map[string]float64
+	closedWeeks := 0
+	for _, wk := range state.Schedule.Weeks {
+		if !scheduleWeekIsFinal(wk) {
+			continue
+		}
+		closedWeeks++
+		if source == nil {
+			continue
+		}
+		lines := source(wk.Week)
+		if totals == nil {
+			totals = make(map[string]float64, len(lines))
+		}
+		byKey := weekStatLinesByKey(lines)
+		for key, line := range byKey {
+			totals[key] += scorePlayerStats(line.Stats, values)
+		}
+	}
+	if closedWeeks == 0 {
+		return nil, false
+	}
+	return totals, true
 }
 
 // applyWeeklyPointsText overwrites each row's playerMap-sourced "points"

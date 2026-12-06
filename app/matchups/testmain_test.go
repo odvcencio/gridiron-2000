@@ -22,7 +22,7 @@ func TestMain(m *testing.M) {
 	// Keep its SQLite files outside app/, where GoSX bundles authored files.
 	// Explicit render subprocesses already receive their own fixture path.
 	var stateDir string
-	if os.Getenv("MATCHUPS_RENDER_FIXTURE") == "" {
+	if os.Getenv("DATA_FILE") == "" {
 		var err error
 		stateDir, err = os.MkdirTemp("", "gridiron-matchups-test-*")
 		if err != nil {

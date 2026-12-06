@@ -39,9 +39,9 @@ func TestSettingsTemplateHasNativePreferenceFormsAndPlannedNotes(t *testing.T) {
 		"Weekly play",
 		"League",
 		"data-gosx-managed=\"true\"",
-		"EMAIL READY",
+		"EMAIL CONFIGURED",
 		"EMAIL NOT CONFIGURED",
-		"EMAIL ONLY // SMS NOT SUPPORTED",
+		"EMAIL // SMS NOT SUPPORTED",
 	} {
 		if !strings.Contains(source, want) {
 			t.Errorf("settings template omitted %q", want)
@@ -91,7 +91,7 @@ func TestNotificationPreferenceSavedMessageReportsTransportTruth(t *testing.T) {
 			label:         "Draft reminders",
 			enabled:       true,
 			deliveryReady: false,
-			want:          "Draft reminders is now ON. It will send once the commissioner sets up email.",
+			want:          "Draft reminders is now ON. Email will start when the commissioner sets it up.",
 		},
 		{
 			name:           "mail ready and preference off",

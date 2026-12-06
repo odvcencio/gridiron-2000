@@ -2,11 +2,24 @@ package main
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"gridiron-2000/internal/mailer"
 	"gridiron-2000/internal/notify"
 )
+
+func TestNotificationProviderKeyFitsResendLimit(t *testing.T) {
+	short := "event:a@example.com"
+	if got := notificationProviderKey(short); got != short {
+		t.Fatalf("short key changed: %q", got)
+	}
+	long := strings.Repeat("x", 400)
+	a, b := notificationProviderKey(long), notificationProviderKey(long)
+	if a != b || len(a) > 256 || a == notificationProviderKey(long+"y") {
+		t.Fatalf("long key is not bounded and stable: %q %q", a, b)
+	}
+}
 
 // TestNotificationSenderWrapsSMTPFailureAsPermanent checks that
 // notificationSender marks an SMTP-transport failure Permanent (design

@@ -290,6 +290,9 @@ type PersistedState struct {
 	// state files decode with a nil map; the store normalizes it to an
 	// empty one, matching the clock-field precedent above.
 	SentLog map[string]time.Time `json:"sentLog,omitempty"`
+	// NotificationOutbox persists rendered mail and transport outcomes so a
+	// restart or full in-memory queue cannot silently lose an accepted event.
+	NotificationOutbox map[string]NotificationDelivery `json:"notificationOutbox,omitempty"`
 	// NotifyPrefs maps member email to category to enabled. An absent
 	// entry means the category default applies (league.json, then the
 	// catalog default); only overrides are stored.

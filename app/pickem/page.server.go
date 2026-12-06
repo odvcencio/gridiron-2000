@@ -46,11 +46,12 @@ type pickemGameRowView struct {
 	LeaguePicks    []league.PickemGamePickView
 	HasLeaguePicks bool
 	LeaguePickLead string
+	ShowSpreadLock bool
 }
 
 // pickemGameRowViews bakes the one request-scoped state every row needs
 // (the pickem-set action path, the CSRF token) into each game.
-func pickemGameRowViews(games []league.PickemGameRow, actionPath, csrfToken string) []pickemGameRowView {
+func pickemGameRowViews(games []league.PickemGameRow, actionPath, csrfToken, sharedLock string) []pickemGameRowView {
 	out := make([]pickemGameRowView, 0, len(games))
 	for _, game := range games {
 		out = append(out, pickemGameRowView{
@@ -60,9 +61,43 @@ func pickemGameRowViews(games []league.PickemGameRow, actionPath, csrfToken stri
 			LeaguePicks:    game.LeaguePicks,
 			HasLeaguePicks: game.HasLeaguePicks,
 			LeaguePickLead: pickemLedgerLead(game),
+			ShowSpreadLock: game.SpreadLock != "" && game.SpreadLock != sharedLock,
 		})
 	}
 	return out
+}
+
+// Summarize only a lock actually shared by multiple rows. Persisted market
+// locks can differ for early games, and a missing timestamp is not evidence
+// that a game shares the common freeze.
+func pickemSharedFreeze(games []league.PickemGameRow) (string, string) {
+	counts := make(map[string]int)
+	shared, count := "", 0
+	for _, game := range games {
+		if game.SpreadLock == "" || game.MarketUnavailable || game.SpreadState == "WAITING FOR LINE" {
+			continue
+		}
+		counts[game.SpreadLock]++
+		if counts[game.SpreadLock] > count {
+			shared, count = game.SpreadLock, counts[game.SpreadLock]
+		}
+	}
+	if count < 2 {
+		return "", ""
+	}
+	label := "SOME LINES "
+	if count == len(games) {
+		label = "LINES "
+	} else if count > len(games)/2 {
+		label = "MOST LINES "
+	}
+	if strings.HasPrefix(shared, "FREEZES ") {
+		return shared, label + "FREEZE · " + strings.TrimPrefix(shared, "FREEZES ")
+	}
+	if strings.HasPrefix(shared, "FROZEN ") {
+		return shared, label + "FROZEN · " + strings.TrimPrefix(shared, "FROZEN ")
+	}
+	return shared, label + shared
 }
 
 // pickemLedgerLead is the one-line heading above a locked row's league
@@ -144,15 +179,24 @@ func pickemFragmentInterval(data map[string]any) string {
 // fragment's loader supplies PickemDataReadOnly so polling cannot reconcile
 // markets, backfill entries, provision membership, or otherwise mutate state.
 func preparePickemData(data map[string]any, request *http.Request, actionPath string) map[string]any {
+	return preparePickemDataWithCSRF(data, request, actionPath, session.Token(request))
+}
+
+func preparePickemDataWithCSRF(data map[string]any, request *http.Request, actionPath, csrfToken string) map[string]any {
 	data["pickem_fragment_interval"] = pickemFragmentInterval(data)
+	data["freeze_summary"] = ""
+	data["has_freeze_summary"] = false
 	if games, ok := data["games"].([]league.PickemGameRow); ok {
+		sharedLock, freezeSummary := pickemSharedFreeze(games)
+		data["freeze_summary"] = freezeSummary
+		data["has_freeze_summary"] = freezeSummary != ""
 		if actionPath == "" {
 			actionPath = "/pickem/__actions/pickem-set"
 		}
 		if week, ok := data["week"].(int); ok {
 			actionPath = pickemActionPath(actionPath, week)
 		}
-		data["games"] = pickemGameRowViews(games, actionPath, session.Token(request))
+		data["games"] = pickemGameRowViews(games, actionPath, csrfToken, sharedLock)
 	}
 	data["pickem_fragment_url"] = pickemFragmentURL(request)
 	data["pickem_refresh_url"] = pickemRedirectTarget(fmt.Sprint(data["week"]))

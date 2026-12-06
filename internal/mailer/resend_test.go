@@ -2,12 +2,42 @@ package mailer
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+func TestResendDistinguishesRejectedFromRetryableResponses(t *testing.T) {
+	for _, tc := range []struct {
+		code     int
+		rejected bool
+	}{{400, true}, {401, true}, {422, true}, {408, false}, {409, false}, {429, false}, {503, false}} {
+		t.Run(http.StatusText(tc.code), func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(tc.code) }))
+			defer server.Close()
+			cfg := Config{ResendKey: "test", ResendFrom: "from@example.com", resendURL: server.URL}
+			err := cfg.Send("to@example.com", "subject", "body", "")
+			if err == nil || errors.Is(err, ErrRejected) != tc.rejected {
+				t.Fatalf("status %d: error = %v, rejected = %v", tc.code, err, tc.rejected)
+			}
+		})
+	}
+}
+
+func TestResendRejectsConflictingIdempotencyPayload(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"name":"invalid_idempotent_request"}`))
+	}))
+	defer server.Close()
+	cfg := Config{ResendKey: "test", ResendFrom: "from@example.com", resendURL: server.URL}
+	if err := cfg.Send("to@example.com", "subject", "body", ""); !errors.Is(err, ErrRejected) {
+		t.Fatalf("conflicting payload error = %v", err)
+	}
+}
 
 func TestResendPreferredAndPayload(t *testing.T) {
 	var got map[string]any

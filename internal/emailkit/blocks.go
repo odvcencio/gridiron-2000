@@ -185,8 +185,9 @@ func (c CTA) appendText(b *strings.Builder) {
 	}
 }
 
-// StatTable is a bordered table: mono uppercase header row, sans body
-// rows. MarkRow selects an accent-colored row (the recipient): it is
+// StatTable is a bordered list of records. Each field has a mono label and
+// a sans value; fields wrap independently to fit narrow mail clients.
+// MarkRow selects an accent-colored row (the recipient): it is
 // 1-based, and 0 means no row is marked (finding m5) — a builder that
 // omits the field leaves the honest "nobody is marked" zero value, instead
 // of the previous 0-based Mark field's zero value silently marking row 0.
@@ -218,21 +219,6 @@ func (s StatTable) appendHTML(b *strings.Builder) {
 	b.WriteString(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; border:1px solid `)
 	b.WriteString(ColorBorder)
 	b.WriteString(`; border-radius:4px;">
-<tr>
-`)
-	for _, cell := range s.Header {
-		b.WriteString(`<td style="padding:10px 14px; border-bottom:1px solid `)
-		b.WriteString(ColorBorder)
-		b.WriteString(`; color:`)
-		b.WriteString(ColorMuted)
-		b.WriteString(`; font-family:`)
-		b.WriteString(FontMono)
-		b.WriteString(`; font-size:11px; letter-spacing:0.06em; text-transform:uppercase;">`)
-		b.WriteString(escapeHTML(cell))
-		b.WriteString(`</td>
-`)
-	}
-	b.WriteString(`</tr>
 `)
 	for i, row := range s.Rows {
 		rowColor := ColorBody
@@ -247,21 +233,31 @@ func (s StatTable) appendHTML(b *strings.Builder) {
 		}
 		b.WriteString(`<tr style="`)
 		b.WriteString(background)
+		b.WriteString(`"><td style="padding:4px 8px;`)
+		b.WriteString(border)
 		b.WriteString(`">
 `)
-		for _, cell := range row {
-			b.WriteString(`<td style="padding:10px 14px;`)
-			b.WriteString(border)
-			b.WriteString(` color:`)
+		for j, cell := range row {
+			b.WriteString(`<span style="display:inline-block; max-width:100%; box-sizing:border-box; padding:6px; vertical-align:top; overflow-wrap:anywhere; word-break:break-word;">`)
+			if j < len(s.Header) && s.Header[j] != "" {
+				b.WriteString(`<span style="display:block; color:`)
+				b.WriteString(ColorMuted)
+				b.WriteString(`; font-family:`)
+				b.WriteString(FontMono)
+				b.WriteString(`; font-size:10px; letter-spacing:0.06em; text-transform:uppercase;">`)
+				b.WriteString(escapeHTML(s.Header[j]))
+				b.WriteString(`</span>`)
+			}
+			b.WriteString(`<span style="color:`)
 			b.WriteString(rowColor)
 			b.WriteString(`; font-family:`)
 			b.WriteString(FontSans)
-			b.WriteString(`; font-size:14px;">`)
+			b.WriteString(`; font-size:14px; line-height:1.4;">`)
 			b.WriteString(escapeHTML(cell))
-			b.WriteString(`</td>
+			b.WriteString(`</span></span>
 `)
 		}
-		b.WriteString(`</tr>
+		b.WriteString(`</td></tr>
 `)
 	}
 	b.WriteString(`</table>

@@ -345,7 +345,7 @@ func TestPickemSheetServesTheLeagueRecordAfterLock(t *testing.T) {
 	}
 	// A week still holding an open game keeps the pick rule note and the
 	// slate action; only a settled week trades them for the record note.
-	if !strings.Contains(compact, "LINE FREEZES THURSDAY") {
+	if !strings.Contains(compact, "Picks lock at kickoff") {
 		t.Fatalf("an unsettled week keeps the pick rule note, got: %s", body)
 	}
 	if strings.Contains(compact, "WEEK SETTLED") {
@@ -373,7 +373,7 @@ func TestPickemSheetServesTheLeagueRecordAfterLock(t *testing.T) {
 	if !strings.Contains(settledCompact, "WEEK SETTLED") {
 		t.Fatalf("a settled week must trade the pick rule note for the record note, got: %s", settled)
 	}
-	if strings.Contains(settledCompact, "LINE FREEZES THURSDAY") {
+	if strings.Contains(settledCompact, "Picks lock at kickoff") {
 		t.Fatalf("a settled week must not still advertise an open sheet, got: %s", settled)
 	}
 	// Every row now carries the record, the previously open one included.

@@ -128,10 +128,11 @@ func googleOAuthResolver() auth.OAuthUserResolver {
 			meta["avatar"] = picture
 		}
 		return auth.User{
-			ID:    provider.Name + ":" + id,
-			Email: email,
-			Name:  name,
-			Meta:  meta,
+			ID:            provider.Name + ":" + id,
+			Email:         email,
+			EmailVerified: true,
+			Name:          name,
+			Meta:          meta,
 		}, nil
 	})
 }

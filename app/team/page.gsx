@@ -418,16 +418,16 @@ func Page() Node {
 				    as its own sentence ("X starts at Y. Z moves to the
 				    bench."), so this one flash line already carries the full
 				    result — no separate per-move list needed here. */}
-				<p class="flash-message" id="lineup-save-result">{data.notice}</p>
+				<p class="flash-message" id="lineup-save-result" role="status">{data.notice}</p>
 			</If>
 			<If cond={data.has_roster_correction_notice}>
 				<p class="flash-message" role="status">{data.roster_correction_notice}</p>
 			</If>
 			<If cond={data.has_avatar_error}>
-				<p class="error-message">{data.avatar_error}</p>
+				<p class="error-message" role="alert">{data.avatar_error}</p>
 			</If>
 			<If cond={data.has_lineup_error}>
-				<p class="error-message">{data.lineup_error}</p>
+				<p class="error-message" role="alert">{data.lineup_error}</p>
 			</If>
 			<If cond={data.has_rename_error}>
 				<p class="error-message" role="alert">{data.rename_error}</p>

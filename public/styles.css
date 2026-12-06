@@ -1067,6 +1067,50 @@ button.access-link {
     letter-spacing: -0.03em;
   }
 
+  .mobile-navigation-enhanced .mobile-brand {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .mobile-navigation-enhanced .mobile-brand .brand-badge,
+  .mobile-navigation-enhanced .mobile-navigation-open,
+  .mobile-navigation-enhanced .rail-attention-chip--mobile {
+    flex-shrink: 0;
+  }
+
+  .mobile-navigation-enhanced .mobile-brand strong {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  @media (max-width: 22rem) {
+    html[data-gosx-navigation-state] .mobile-navigation-enhanced {
+      padding-inline: 0.25rem;
+      gap: 0.25rem;
+    }
+
+    .mobile-navigation-enhanced .mobile-brand {
+      gap: 0.35rem;
+    }
+
+    .mobile-navigation-enhanced .mobile-brand .brand-badge {
+      width: 2rem;
+    }
+
+    .mobile-navigation-enhanced .mobile-brand strong {
+      font-size: 0.8125rem;
+    }
+
+    .mobile-navigation-enhanced .rail-attention-chip--mobile {
+      gap: 0.25rem;
+      padding-inline: 0.2rem;
+    }
+
+    .mobile-navigation-enhanced .rail-attention-chip--mobile .signal-mark {
+      display: none;
+    }
+  }
+
   .mobile-navigation-static {
     position: sticky;
     top: 0;
@@ -1848,7 +1892,9 @@ textarea:focus-visible {
   outline-offset: 1px;
 }
 
-select {
+select,
+select.board-button,
+.wire-submit-panel select {
   appearance: none;
   -webkit-appearance: none;
   padding-right: 1.75rem;
@@ -1856,6 +1902,45 @@ select {
   background-repeat: no-repeat;
   background-position: right var(--space-sm) center;
   background-size: 0.6rem 0.4rem;
+}
+
+/* Native picker popups can use a different surface from the page. Give
+   their options an opaque background and matching text instead of
+   inheriting the page's light text over an OS-provided light menu. */
+select,
+select.board-button {
+  color: var(--color-text-primary);
+  background-color: var(--color-surface);
+}
+
+select option,
+select optgroup {
+  color: var(--color-text-primary);
+  background-color: var(--color-surface);
+}
+
+select option:disabled,
+select optgroup:disabled,
+select optgroup:disabled option {
+  color: var(--color-text-muted);
+}
+
+select:disabled {
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--color-text-muted);
+  opacity: 1;
+}
+
+input[aria-invalid="true"],
+select[aria-invalid="true"],
+textarea[aria-invalid="true"],
+#main-content :is(input, select, textarea)[aria-invalid="true"] {
+  border-color: var(--color-danger);
 }
 
 select::-ms-expand {
@@ -6084,6 +6169,12 @@ body.is-on-clock .draft-clock-panel {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
+.trade-offer__teams,
+.trade-offer__note {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .rank-row--wide .pool-player__text {
   display: flex;
   flex-direction: column;
@@ -7563,10 +7654,14 @@ body.is-on-clock .draft-clock-panel {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   color: var(--color-text-primary);
-  background: var(--color-panel-deep);
+  background-color: var(--color-panel-deep);
   font-family: var(--font-body);
   font-size: var(--type-sm);
   text-transform: none;
+}
+
+.wire-submit-panel select {
+  padding-right: 1.75rem;
 }
 
 .wire-submit-panel textarea {
@@ -8616,12 +8711,38 @@ body.is-on-clock .draft-clock-panel {
   grid-template-columns: 1fr 1fr;
   gap: var(--space-md);
 }
+
+@media (max-width: 38rem) {
+  .trade-composer__sides {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .trade-composer__side h3 {
   font-size: var(--type-xs);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--color-text-muted);
   margin: 0 0 var(--space-xs);
+  overflow-wrap: anywhere;
+}
+
+.trade-partners .filter-button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+/* The generic mobile lineup rule stretches selects to 100%; in the
+   horizontal matchup navigator that hides the Go button under Next. */
+@media (max-width: 56.1875rem) {
+  .matchups-page .pickem-weeknav .lineup-week-form {
+    width: max-content;
+  }
+
+  .matchups-page .pickem-weeknav .lineup-week-form select {
+    width: auto;
+  }
 }
 .trade-composer__option {
   display: flex;
@@ -15805,6 +15926,15 @@ body[data-density="compact"] .draft-mine__room-summary--compact {
   text-overflow: ellipsis;
 }
 
+/* Offer details include expiry and review deadlines, which must remain
+   readable even when a phone makes the card narrow. */
+.rank-row--wide .pool-player__text small {
+  overflow: visible;
+  white-space: normal;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+
 /* stat-tip__news/stat-tip__label (wave 8, item 1, commissioner design
    revision — "news should be a lil newspaper icon that opens as a
    tooltip detail just like the stat projection/breakdown"): the news
@@ -18346,7 +18476,7 @@ a.skip-link {
    border, or capital letter telling the two apart. Deliberately declared
    here rather than editing .toast-stack (positioning only, F23's own
    concern): these are new class names this file never claimed. */
-.gsx-toast {
+.gosx-toast {
   display: flex;
   align-items: flex-start;
   gap: var(--space-sm);
@@ -18359,28 +18489,28 @@ a.skip-link {
   pointer-events: auto;
 }
 
-.gsx-toast--success {
+.gosx-toast--success {
   border-color: var(--color-accent-cyan);
   background: var(--color-cyan-haze);
 }
 
-.gsx-toast--error {
+.gosx-toast--error {
   border-color: var(--color-danger);
   background: var(--color-hot-haze);
 }
 
-.gsx-toast--error .gsx-toast__message::before {
+.gosx-toast--error .gosx-toast__message::before {
   content: "Error: ";
   font-weight: 700;
   color: var(--color-danger);
 }
 
-.gsx-toast__message {
+.gosx-toast__message {
   flex: 1 1 auto;
   min-width: 0;
 }
 
-.gsx-toast__dismiss {
+.gosx-toast__dismiss {
   flex: 0 0 auto;
   border: 0;
   background: transparent;
@@ -19210,7 +19340,83 @@ a.skip-link {
 .matchups-page .projection-value {
   position: relative;
   min-width: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  text-align: inherit;
   cursor: help;
+}
+
+/* On phones, the score and projection are separate tappable rows. Give
+   each a full touch target, and anchor the projection panel to the row so
+   a wide explanation stays within the matchup card on either side. */
+@media (width <= 38rem) {
+  .site-frame #main-content .projection-value {
+    min-width: var(--control-h);
+    min-inline-size: var(--control-h);
+  }
+
+  .matchups-page .slot-row {
+    position: relative;
+  }
+
+  .matchups-page .matchup-pairs-totals,
+  .matchups-page .mini {
+    position: relative;
+  }
+
+  .matchups-page .starter-cell__proj .projection-value {
+    position: static;
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: var(--control-h);
+    min-height: var(--control-h);
+  }
+
+  .matchups-page .starter-cell__pts {
+    min-height: var(--control-h);
+    align-items: center;
+  }
+
+  .matchups-page .matchup-pairs-totals__projection,
+  .matchups-page details.scorebug[data-phase] .mini .scorebug__proj-value {
+    position: static;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--control-h);
+    min-height: var(--control-h);
+  }
+
+  .matchups-page .starter-cell__proj .projection-value__number,
+  .matchups-page .matchup-pairs-totals__projection .projection-value__number,
+  .matchups-page .scorebug__proj-value .projection-value__number,
+  .matchups-page .starter-cell__pts:has(.points-tip__rows:not(:empty)) .score-value {
+    text-decoration: underline dotted;
+    text-underline-offset: 0.2em;
+  }
+
+  .matchups-page .slot-row .starter-cell__proj .projection-tip {
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 0.45rem);
+    width: auto;
+    max-width: none;
+    transform: none;
+  }
+
+  .matchups-page .matchup-pairs-totals .projection-tip,
+  .matchups-page .mini .scorebug__proj-value .projection-tip {
+    left: 0;
+    right: 0;
+    bottom: calc(100% + 0.45rem);
+    width: auto;
+    max-width: none;
+    transform: none;
+  }
 }
 
 .matchups-page .projection-value:focus-visible {
@@ -20546,9 +20752,11 @@ body.is-on-clock .draft-command__pill-sentence {
 }
 
 .trade-composer__option-detail {
-  flex: 1 0 100%;
+  flex: 1 1 calc(100% - 1.7rem);
+  min-width: 0;
   margin-inline-start: 1.7rem;
   color: var(--color-text-muted);
+  overflow-wrap: anywhere;
 }
 
 /* comb — birch (2026-09-08 wave C) --------------------------------------
@@ -20688,44 +20896,20 @@ body.is-on-clock .draft-command__pill-sentence {
   }
 }
 
-/* J3 F26: the Pick'em row's provenance is now a compact state-and-lock
-   line plus a closed-by-default Details disclosure (page.gsx's own
-   PickemRow) — .pickem-market keeps its existing card padding/border
-   (this file's base .pickem-market rule); these are new descendant
-   classes it never carried before, so nothing here overrides a pinned
-   rule. The pick buttons grow to read as the row's primary control: two
-   large choices, not the smallest thing in the row. */
+/* Keep the market state subordinate to the actual picks. The common freeze
+   time appears once above the slate; exceptional times remain in the row. */
+.pickem-market--compact {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
 .pickem-market__state {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.35rem;
   color: var(--color-text-secondary);
-  font-size: var(--type-2xs);
-}
-
-.pickem-market__provenance summary {
-  cursor: pointer;
-  margin-top: 0.2rem;
-  color: var(--color-accent-cyan);
-  font-size: var(--type-2xs);
-  list-style: none;
-}
-
-.pickem-market__provenance summary::-webkit-details-marker {
-  display: none;
-}
-
-.pickem-market__provenance .pickem-market__line {
-  margin-top: 0.2rem;
-}
-
-.pickem-market__provenance small {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.6rem;
-  margin-top: 0.2rem;
-  color: var(--color-text-muted);
   font-size: var(--type-2xs);
 }
 
@@ -22449,6 +22633,22 @@ body.is-on-clock .draft-command__pill-sentence {
    own rail has chips this one never has), the form becomes a two-column
    grid: each label keeps its 44px tap-target height beside its control.
    The submit and the Clear link span both columns. */
+@media (width > 38rem) {
+  #activity-filters form.pool-search-bar {
+    flex-wrap: wrap;
+  }
+
+  #activity-filters select {
+    flex: 1 1 12rem;
+    min-width: 8rem;
+    max-width: 18rem;
+  }
+
+  #activity-search {
+    min-width: 8rem;
+  }
+}
+
 @media (width <= 38rem) {
   #activity-filters .pool-search-bar {
     display: grid;
@@ -22928,4 +23128,20 @@ body.is-on-clock .draft-command__pill-sentence {
 
 .achievement-tier[data-tier=""] {
   display: none;
+}
+
+.position-chip:empty {
+  display: none;
+}
+
+.board-button[aria-current="true"] {
+  border-color: var(--color-accent-cyan);
+  background: var(--color-cyan-haze);
+  color: var(--color-text-primary);
+}
+
+.activity-item,
+.trophy-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
 }

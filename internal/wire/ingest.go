@@ -62,7 +62,7 @@ func (service *Service) ingestExternal(input externalSignalInput) (bool, error) 
 	if confidence > 0.99 {
 		confidence = 0.99
 	}
-	return service.store.Apply(Signal{
+	signal := Signal{
 		SchemaVersion: SchemaVersion,
 		ID:            input.ID,
 		Source:        input.Source,
@@ -84,7 +84,12 @@ func (service *Service) ingestExternal(input externalSignalInput) (bool, error) 
 		Provisional:   true,
 		OccurredAt:    input.OccurredAt.UTC(),
 		ObservedAt:    input.ObservedAt.UTC(),
-	}, "create", 0)
+	}
+	accepted, err := service.store.Apply(signal, "create", 0)
+	if accepted {
+		service.notifySignal(signal)
+	}
+	return accepted, err
 }
 
 func (service *Service) SubmitSighting(submission CommunitySubmission) (Signal, error) {

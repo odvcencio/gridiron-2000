@@ -177,7 +177,7 @@ func BlitzLeaderRow(props BlitzLeaderRowProps) Node {
 		<span class="pool-rank mono">{props.Entry.rank}</span>
 		<div class="pool-player">
 			<TextBlock as="strong" font="600 16px Plus Jakarta Sans" lineHeight={22} maxLines={1} overflow="ellipsis" text={props.Entry.name} />
-			<span class="position-chip">{props.Entry.team}</span>
+			<If cond={props.Entry.team != ""}><span class="position-chip">{props.Entry.team}</span></If>
 		</div>
 		<b class="mono">{props.Entry.total}</b>
 		<div class="blitz-chip-row">
@@ -233,7 +233,7 @@ func BlitzArchiveRow(props BlitzArchiveRowProps) Node {
 		<span class="pool-rank mono">{props.Entry.rank}</span>
 		<div class="pool-player">
 			<TextBlock as="strong" font="600 16px Plus Jakarta Sans" lineHeight={22} maxLines={1} overflow="ellipsis" text={props.Entry.name} />
-			<span class="position-chip">{props.Entry.team}</span>
+			<If cond={props.Entry.team != ""}><span class="position-chip">{props.Entry.team}</span></If>
 		</div>
 		<b class="mono">{props.Entry.total}</b>
 	</article>

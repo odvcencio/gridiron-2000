@@ -88,6 +88,17 @@ func TestLeagueHeartbeatAPIsSeparatePresenceAndVersionEffects(t *testing.T) {
 	if got := presence.Body.String(); !strings.Contains(got, "\"ok\":true") {
 		t.Fatalf("presence response = %s, want ok", got)
 	}
+
+	hiddenReq := httptest.NewRequest(http.MethodGet, leaguePresenceEndpoint, nil)
+	hiddenReq.Header.Set(server.NavigationHeartbeatVisibilityHeader, "hidden")
+	hiddenRes := httptest.NewRecorder()
+	handler.ServeHTTP(hiddenRes, hiddenReq)
+	if hiddenRes.Code != http.StatusOK {
+		t.Fatalf("hidden GET %s = %d, want 200", leaguePresenceEndpoint, hiddenRes.Code)
+	}
+	if recorder.calls != 1 {
+		t.Fatalf("hidden-tab heartbeat recorded presence (calls=%d, want 1)", recorder.calls)
+	}
 }
 
 // TestLeagueHeartbeatPresenceUsesInjectedClockNotWallClock is a narrow

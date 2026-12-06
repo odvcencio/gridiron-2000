@@ -107,7 +107,8 @@ func (s *Service) trophyManagersFor(state PersistedState) trophyManagers {
 	for owner := range state.Pickems {
 		key := trophyManagerKey(owner)
 		if _, ok := m.names[key]; !ok {
-			m.names[key] = s.pickemDisplayName(state.Members[owner], owner)
+			member, _ := memberByEmail(state.Members, owner)
+			m.names[key] = s.pickemDisplayName(member, owner)
 		}
 	}
 	for _, team := range s.Teams() {
@@ -379,7 +380,7 @@ func (s *Service) TrophyCaseData(r *http.Request) map[string]any {
 	// the layout read every visitor as signed out, so /trophies dropped the
 	// navigation rail and showed a "Sign in" header to signed-in managers.
 	data["viewer"] = viewer
-	data["league"] = s.leagueMapForViewer(r)
+	data["league"] = s.leagueMapForSnapshot(r, state)
 	data["catalog_groups"] = s.trophyCatalog(eval, email, signedIn)
 	data["catalog_has_viewer"] = signedIn
 	data["catalog_href"] = "/trophies?view=catalog"

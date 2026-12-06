@@ -121,17 +121,8 @@ type PickemRowProps struct {
 	LeaguePicks    []PickemGamePickView
 	HasLeaguePicks bool
 	LeaguePickLead string
+	ShowSpreadLock bool
 }
-
-// J3 F26: the row used to give five lines (state, lock time, both
-// spread numbers — already repeated on the pick buttons below —
-// an as-of stamp, and a source line) to provenance and an
-// auto-sized track to the pick itself, the smallest thing on the
-// action page. Provenance is now one compact state-and-lock line
-// plus a closed-by-default Details disclosure for the as-of/
-// source attribution; .pickem-buttons .filter-button (styles.css,
-// "comb — birch") grows the pick buttons to read as the row's
-// primary control.
 
 // The league record. The consensus bar above says how many
 // took each side; this says who took it, and how it graded.
@@ -185,20 +176,8 @@ func PickemRow(props PickemRowProps) Node {
 		<div class="pickem-market pickem-market--compact" data-state={props.Game.SpreadState}>
 			<span class="pickem-market__state mono">
 				<b>{props.Game.SpreadState}</b>
-				{props.Game.SpreadLock}
+				<If cond={props.ShowSpreadLock}>{props.Game.SpreadLock}</If>
 			</span>
-			<details class="pickem-market__provenance">
-				<summary class="mono">Line details</summary>
-				<div class="pickem-market__line mono">
-					<strong>{props.Game.AwayLine}</strong>
-					<span>/</span>
-					<strong>{props.Game.HomeLine}</strong>
-				</div>
-				<small class="mono">
-					{props.Game.SpreadAsOf}
-					{props.Game.SpreadSource}
-				</small>
-			</details>
 		</div>
 		<div class="pickem-buttons">
 			<If cond={props.Game.MarketUnavailable}>
@@ -349,6 +328,7 @@ type PickemLeaderboardEntry struct {
 	Rank         string
 	Name         string
 	Team         string
+	HasTeam      bool
 	Correct      int
 	Total        int
 	Wins         int
@@ -366,7 +346,7 @@ component LeaderboardRow(props: PickemLeaderboardEntry) {
 		<th scope="row">
 			<div class="pickem-standings__manager">
 				<a class="pickem-manager-link" href={props.TrophyHref} data-gosx-link>{props.Name}</a>
-				<span class="position-chip">{props.Team}</span>
+				<If cond={props.HasTeam}><span class="position-chip">{props.Team}</span></If>
 			</div>
 		</th>
 		<td class="pickem-standings__record mono"><b>{props.Record}</b></td>
@@ -403,8 +383,6 @@ func Page() Node {
 	return <main
 		class="page pickem-page"
 		id="main-content"
-		data-gosx-revalidate-interval="4s"
-		data-gosx-revalidate-src="/api/league/version"
 	>
 		<div
 			id="pickem-live-region"
@@ -413,6 +391,7 @@ func Page() Node {
 			data-gosx-region-interval={data.pickem_fragment_interval}
 			data-gosx-region-signal="$pickem.state.refresh"
 			data-gosx-region-on="scores:changed"
+			data-gosx-region-hub="scores-live"
 			aria-label="Authoritative Pick'em slate and scoring"
 		>
 			<PickemLiveRegion></PickemLiveRegion>
@@ -596,7 +575,8 @@ func PickemLiveRegion() Node {
 			</div>
 			<If cond={data.week_settled == false}>
 				<p class="pickem-rule-note">
-					<strong>LINE FREEZES THURSDAY</strong>
+					<If cond={data.has_freeze_summary}><strong>{data.freeze_summary}</strong></If>
+					<If cond={data.has_freeze_summary == false}><strong>PICK RULES</strong></If>
 					Picks lock at kickoff · Unpicked games count as losses after entry.
 				</p>
 			</If>
@@ -604,12 +584,13 @@ func PickemLiveRegion() Node {
 				<p class="pickem-rule-note pickem-rule-note--settled">
 					<strong>WEEK SETTLED</strong>
 					· Final scores and picks below.
+					<If cond={data.has_freeze_summary}><span class="mono">{data.freeze_summary}</span></If>
 				</p>
 			</If>
 			<If cond={data.has_weeks}>
 				<div class="pickem-weeknav">
 					<If cond={data.has_prev_week}>
-						<a href={data.prev_week_href} data-gosx-link class="board-button" rel="prev">← Prev</a>
+						<a href={data.prev_week_href} data-gosx-link data-gosx-prefetch="intent" class="board-button" rel="prev">← Prev</a>
 					</If>
 					<form method="get" action="/pickem" class="lineup-week-form">
 						<select name="week" class="board-button" aria-label="Select week">
@@ -620,11 +601,11 @@ func PickemLiveRegion() Node {
 						<button class="board-button" type="submit">Go</button>
 					</form>
 					<If cond={data.has_next_week}>
-						<a href={data.next_week_href} data-gosx-link class="board-button" rel="next">Next →</a>
+						<a href={data.next_week_href} data-gosx-link data-gosx-prefetch="intent" class="board-button" rel="next">Next →</a>
 					</If>
 				</div>
 				<If cond={data.is_current_week == false}>
-					<a href={data.current_week_href} data-gosx-link class="access-link pickem-back-to-current">Back to current week</a>
+					<a href={data.current_week_href} data-gosx-link data-gosx-prefetch="intent" class="access-link pickem-back-to-current">Back to current week</a>
 				</If>
 			</If>
 			<If cond={data.games_empty}>

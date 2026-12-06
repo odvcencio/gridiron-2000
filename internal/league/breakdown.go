@@ -167,7 +167,8 @@ func ScoreBreakdownText(stats map[string]float64, values map[string]float64) str
 		values = breakdownDefaultValues()
 	}
 	type row struct{ left, right string }
-	var rows []row
+	var rowBuf [8]row
+	rows := rowBuf[:0]
 	for _, rule := range defaultScoringRules() {
 		stat, ok := stats[rule.Key]
 		if !ok || stat == 0 || !finiteScoringPoints(stat) {
@@ -177,7 +178,7 @@ func ScoreBreakdownText(stats map[string]float64, values map[string]float64) str
 		if stat != 1 {
 			left += " x" + trimFloat(stat)
 		}
-		right := fmt.Sprintf("%.1f", stat*scoringPoints(values, rule.Key))
+		right := strconv.FormatFloat(stat*scoringPoints(values, rule.Key), 'f', 1, 64)
 		rows = append(rows, row{left: left, right: right})
 	}
 	if allowed, ok := stats[liveDSTPointsAllowedKey]; ok && allowed >= 0 && finiteScoringPoints(allowed) {
@@ -200,6 +201,7 @@ func ScoreBreakdownText(stats map[string]float64, values map[string]float64) str
 		}
 	}
 	var b strings.Builder
+	b.Grow(len(rows) * (widest + 2 + valueWidth + 1))
 	for i, r := range rows {
 		if i > 0 {
 			b.WriteByte('\n')
@@ -271,13 +273,22 @@ func (s *Service) currentScoringValues() map[string]float64 {
 		(*fn)()
 	}
 	values := breakdownDefaultValues()
-	state := s.store.Snapshot()
-	for key, points := range state.Scoring {
+	s.store.mu.RLock()
+	for key, points := range s.stateScoringSource() {
 		if _, known := values[key]; known {
 			values[key] = points
 		}
 	}
+	s.store.mu.RUnlock()
+	normalizeScoringValues(values)
 	return values
+}
+
+func (s *Service) stateScoringSource() map[string]float64 {
+	if !s.store.identityHealthyLocked() && s.store.persistencePoison != nil {
+		return s.store.poisonedState.Scoring
+	}
+	return s.store.state.Scoring
 }
 
 // CurrentScoringValues exports currentScoringValues for callers outside

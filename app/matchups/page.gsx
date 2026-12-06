@@ -57,7 +57,7 @@ type ProjectionValueProps struct {
 }
 
 func ProjectionValue(props ProjectionValueProps) Node {
-	return <span class={props.ClassName + " projection-value"} tabindex="0" aria-describedby={"projection-tip-" + props.TipID}>
+	return <button type="button" class={props.ClassName + " projection-value"} aria-describedby={"projection-tip-" + props.TipID}>
 		<span class="projection-value__number" data-gosx-live-bind={props.Bind}>{props.Value}</span>
 		<If cond={props.CoverageBind != ""}><small class="projection-value__coverage mono" data-gosx-live-bind={props.CoverageBind}>{props.Coverage}</small></If>
 		<span class="projection-tip" id={"projection-tip-" + props.TipID} role="tooltip">
@@ -67,7 +67,7 @@ func ProjectionValue(props ProjectionValueProps) Node {
 			<If cond={props.NoteBind != ""}><span class="projection-tip__note" data-gosx-live-bind={props.NoteBind}>{props.Note}</span></If>
 			<If cond={props.NoteBind == ""}><span class="projection-tip__note">Weekly source forecast · independent of actual score.</span></If>
 		</span>
-	</span>
+	</button>
 }
 
 // StarterProgress pairs each team's live win chance with its game-progress
@@ -177,7 +177,7 @@ type WeekBrowserProps struct {
 func WeekBrowser(props WeekBrowserProps) Node {
 	return <nav class="pickem-weeknav" aria-label="Matchup week navigation">
 		<If cond={props.HasPrevious}>
-			<a href={props.PreviousHref} data-gosx-link class="board-button" aria-label="Previous week" rel="prev">◀</a>
+			<a href={props.PreviousHref} data-gosx-link data-gosx-prefetch="intent" class="board-button" aria-label="Previous week" rel="prev">◀</a>
 		</If>
 		<form method="get" action="/matchups" class="lineup-week-form">
 			<label class="visually-hidden" for="matchups-week-select">Select matchup week</label>
@@ -186,13 +186,13 @@ func WeekBrowser(props WeekBrowserProps) Node {
 					<option value={wk.value} selected={wk.selected}>{wk.label}</option>
 				</Each>
 			</select>
-			<button class="visually-hidden" type="submit">Go</button>
+			<button class="board-button" type="submit">Go</button>
 		</form>
 		<If cond={props.HasNext}>
-			<a href={props.NextHref} data-gosx-link class="board-button" aria-label="Next week" rel="next">▶</a>
+			<a href={props.NextHref} data-gosx-link data-gosx-prefetch="intent" class="board-button" aria-label="Next week" rel="next">▶</a>
 		</If>
 		<If cond={props.IsCurrent == false}>
-			<a href={props.CurrentHref} data-gosx-link class="access-link">Back to current week</a>
+			<a href={props.CurrentHref} data-gosx-link data-gosx-prefetch="intent" class="access-link">Back to current week</a>
 		</If>
 	</nav>
 }
@@ -250,7 +250,7 @@ func StarterCell(props StarterCellData) Node {
 				<span class="starter-cell__game-score" aria-label="NFL game score" data-gosx-live-bind={"starterGameScore." + props.LiveKey}>{props.GameScore}</span>
 			</summary>
 			<div class="matchup-ledger__body">
-				<TextBlock as="p" class="matchup-ledger__hint" font="400 13px Plus Jakarta Sans" lineHeight={18} text="Configured starters only. Bench, reserve, and IR are excluded." />
+				<p class="matchup-ledger__hint">Configured starters only. Bench, reserve, and IR are excluded.</p>
 				<span data-gosx-live-bind={"starterProvenanceText." + props.LiveKey}>{props.ProvenanceText}</span><span data-gosx-live-bind={"starterJoinStateText." + props.LiveKey}>{props.JoinStateText}</span><span data-gosx-live-bind={"starterSourceText." + props.LiveKey}>{props.SourceText}</span>
 				<small class="matchup-ledger__detail" data-gosx-live-bind={"starterDetail." + props.LiveKey}>{props.Detail}</small>
 			</div>
@@ -511,7 +511,7 @@ func MatchupScoreBlock() Node {
 }
 
 func Page() Node {
-	return <main class="page matchups-page" id="main-content" data-live-root data-gosx-live-src={data.live_src} data-gosx-live-interval={data.live_interval} data-gosx-live-on="scores:changed" data-gosx-revalidate-interval="4s" data-gosx-revalidate-src="/api/league/week-version">
+	return <main class="page matchups-page" id="main-content" data-live-root data-gosx-live-src={data.live_src} data-gosx-live-interval={data.live_interval} data-gosx-live-on="scores:changed" data-gosx-live-hub="scores-live" data-gosx-revalidate-interval="4s" data-gosx-revalidate-src="/api/league/week-version">
 		<header class="matchups-masthead">
 			<div class="matchups-masthead__title">
 				<h1 class="display"><span data-gosx-live-bind="weekLabel">{data.live.week_label}</span> <span class="matchups-masthead__word">MATCHUPS</span></h1>

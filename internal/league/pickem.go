@@ -116,7 +116,7 @@ func (s *Service) ScheduleSourceForLive() ScheduleSource {
 // The NFL calendar remains the fallback before a league schedule exists
 // and lets Pick'em continue after the fantasy league's season ends.
 func (s *Service) pickemWeek(games []GameInfo, now time.Time) int {
-	return pickemWeekForSchedule(games, now, s.store.Snapshot().Schedule)
+	return pickemWeekForSchedule(games, now, s.store.scheduleSnapshot())
 }
 
 func pickemWeekForSchedule(games []GameInfo, now time.Time, schedule *SeasonSchedule) int {
@@ -637,10 +637,8 @@ func (s *Service) pickemGamePickLedger(state PersistedState, game GameInfo, mark
 			continue
 		}
 		grade := gradePickemAt(game, market, pick, enteredAt, now)
-		name := strings.TrimSpace(state.Members[owner].Name)
-		if name == "" {
-			name = strings.Split(owner, "@")[0]
-		}
+		member, _ := memberByEmail(state.Members, owner)
+		name := s.pickemDisplayName(member, owner)
 		label := pick
 		if !valid {
 			label = "NO PICK"
@@ -926,9 +924,9 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 
 	location := s.draftTZ
 	if location == nil {
-		location, _ = time.LoadLocation(DefaultDraftTZ)
+		location, _ = cachedLoadLocation(DefaultDraftTZ)
 	}
-	marketLocation, err := time.LoadLocation("America/New_York")
+	marketLocation, err := cachedLoadLocation("America/New_York")
 	if err != nil {
 		marketLocation = location
 	}
@@ -1149,6 +1147,7 @@ type PickemLeaderboardEntry struct {
 	Rank         string
 	Name         string
 	Team         string
+	HasTeam      bool
 	Correct      int
 	Total        int
 	Wins         int
@@ -1195,17 +1194,18 @@ func (s *Service) pickemLeaderboard(state PersistedState, games, entryGames []Ga
 
 	out := make([]PickemLeaderboardEntry, 0, len(tallies))
 	for email, entry := range tallies {
-		member := state.Members[email]
+		member, _ := memberByEmail(state.Members, email)
 		standing := standings[email]
 		name := s.pickemDisplayName(member, email)
 		team := ""
 		if member.TeamID != "" {
-			team = s.teamAbbreviation(member.TeamID)
+			team = s.teamView(state, member.TeamID).Abbreviation
 		}
 		out = append(out, PickemLeaderboardEntry{
 			TrophyHref:   TrophyManagerHref(email),
 			Name:         name,
 			Team:         team,
+			HasTeam:      team != "",
 			Correct:      entry.Wins,
 			Total:        entry.Wins + entry.Losses,
 			Wins:         entry.Wins,

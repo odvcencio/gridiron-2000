@@ -843,6 +843,9 @@ func (p *Poller) record(game Game, box fantasy.BoxScore, now time.Time) (bool, e
 	if box.InProgress {
 		possession, possessionKnown = ExtractPossession(box.Raw)
 	}
+	// Release the decoded raw box-score map (including play-by-play arrays)
+	// now that Finalize, change hashing, and possession extraction have run.
+	box.Raw = nil
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	// A wire-triggered fetch can complete after Tick accepted the final box.
@@ -879,7 +882,7 @@ func (p *Poller) Snapshot() Snapshot {
 		out.PickemFinals[id] = record.result
 	}
 	for _, rec := range p.games {
-		addBoxToSnapshot(&out, rec.game, rec.box, rec.at)
+		addBoxToSnapshotWithPossession(&out, rec.game, rec.box, rec.at, rec.possession, rec.possessionKnown)
 	}
 	sortSnapshotLines(&out) // round-2 note 36: stable PlayerID order for callers
 	// Scoreboard display overlay: a layer-1 row at least as fresh as the

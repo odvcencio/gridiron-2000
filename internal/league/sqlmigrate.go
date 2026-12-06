@@ -144,6 +144,7 @@ func (s *Store) openLocked() error {
 	}
 	s.capturePersistedSchemaVersion(db)
 	s.state = state
+	s.bumpStateGenerationLocked()
 	if err := s.rebuildShadowLocked(); err != nil {
 		return s.abandonLocked(fresh, err)
 	}
@@ -163,6 +164,7 @@ func (s *Store) openLocked() error {
 			return s.abandonLocked(fresh, fmt.Errorf("identity alias migration readback: %w", err))
 		}
 		s.state = state
+		s.bumpStateGenerationLocked()
 		if err := s.rebuildShadowLocked(); err != nil {
 			return s.abandonLocked(fresh, err)
 		}
@@ -473,6 +475,7 @@ func (s *Store) importJSONLocked() (bool, error) {
 	decoded.persistenceAuthority = legacyAuthorityMarker(raw)
 
 	s.state = decoded
+	s.bumpStateGenerationLocked()
 	s.shadow = shadowIndex{}
 	for _, id := range allCollections() {
 		s.dirty |= 1 << uint(id)

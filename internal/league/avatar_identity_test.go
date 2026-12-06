@@ -156,6 +156,9 @@ func expectedStorePersistMutators() map[persistCallerID]struct{} {
 	for _, name := range []string{"SetPushSubscription", "RemovePushSubscription", "ClearPushSubscriptions"} {
 		expected[persistCallerID{file: "push.go", receiver: "(*Store)", function: name}] = struct{}{}
 	}
+	for _, name := range []string{"recordNotification", "beginNotification", "finishNotification", "recoverNotifications"} {
+		expected[persistCallerID{file: "notification_outbox.go", receiver: "(*Store)", function: name}] = struct{}{}
+	}
 	expected[persistCallerID{file: "invite_store.go", receiver: "(*Store)", function: "MintInviteLinkWithAdmission"}] = struct{}{}
 	for _, name := range []string{"placeInZoneWithAuthority", "clearZoneWithAuthority", "activateFromIRWithDropAuthority", "AutoCutHealedIR"} {
 		expected[persistCallerID{file: "zones.go", receiver: "(*Store)", function: name}] = struct{}{}

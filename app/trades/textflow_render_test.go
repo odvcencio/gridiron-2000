@@ -14,11 +14,8 @@ import (
 	"m31labs.dev/gosx/server"
 )
 
-// TestTradesComposerAndVetoCopyRenderThroughTextBlock is the text-flow
-// wave's render check (2026-09-05) for the trade partner chip (a
-// counterparty's team name), the "You get from" composer header, and
-// the veto policy sentence: all three now flow through the GoSX
-// TextBlock substrate.
+// TestTradesComposerAndVetoCopyRenderThroughTextBlock checks that partner
+// names render without a line clamp, while the policy uses TextBlock.
 func TestTradesComposerAndVetoCopyRenderThroughTextBlock(t *testing.T) {
 	dataFile := filepath.Join(t.TempDir(), "league-state.json")
 	t.Setenv("DATA_FILE", dataFile)
@@ -51,14 +48,11 @@ func TestTradesComposerAndVetoCopyRenderThroughTextBlock(t *testing.T) {
 		t.Fatalf("GET /?counterparty=team-2 (trades page) = %d, want 200; body: %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, `class="position-filters" aria-label="Choose a trade partner"`) {
+	if !strings.Contains(body, `class="position-filters trade-partners" aria-label="Choose a trade partner"`) {
 		t.Fatalf("trades page rendered no partner picker to check: %s", body)
 	}
-	if !strings.Contains(body, `data-gosx-text-layout-max-lines="1"`) {
-		t.Errorf("partner chip name missing the maxLines=1 TextBlock clamp: %s", body)
-	}
-	if !strings.Contains(body, `data-gosx-text-layout-max-lines="2"`) {
-		t.Errorf("\"You get from\" header missing the maxLines=2 TextBlock clamp: %s", body)
+	if !strings.Contains(body, `<h3>You get from`) {
+		t.Errorf("selected trade partner heading missing: %s", body)
 	}
 	if !strings.Contains(body, `data-gosx-text-layout-source="Trades are reviewed`) {
 		t.Errorf("veto policy sentence did not render through TextBlock: %s", body)

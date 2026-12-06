@@ -5,10 +5,16 @@ import (
 	"encoding/hex"
 	"net/http"
 	"strings"
+	"sync"
 
 	"gridiron-2000/internal/league"
+	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/route"
 )
+
+var loadActivityPageProgram = sync.OnceValues(func() (*ir.Program, error) {
+	return route.LoadFileProgramHere("page.gsx")
+})
 
 const activityRegionInterval = "4s"
 
@@ -102,7 +108,7 @@ func activityETagMatches(header, current string) bool {
 }
 
 func activityFragmentRender(data map[string]any) (string, error) {
-	program, err := route.LoadFileProgramHere("page.gsx")
+	program, err := loadActivityPageProgram()
 	if err != nil {
 		return "", err
 	}

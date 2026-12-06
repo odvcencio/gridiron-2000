@@ -24,6 +24,9 @@ func setupFlashNode(ctx *route.RouteContext) gosx.Node {
 // unauthorized /setup visitor can do. The token itself never appears here —
 // it was printed at boot, stdout and log, per design section 3.3.
 func setupTokenEntryNode(ctx *route.RouteContext) gosx.Node {
+	if store := session.Current(ctx.Request); store != nil && !session.HasState(ctx.Request) {
+		store.Set("setup_csrf", "1")
+	}
 	csrf := session.Token(ctx.Request)
 	return gosx.El("main", gosx.Attrs(gosx.Attr("class", "page"), gosx.Attr("id", "main-content")),
 		gosx.El("section", gosx.Attrs(gosx.Attr("class", "login-stage")),

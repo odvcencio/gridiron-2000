@@ -5,9 +5,9 @@ import "testing"
 // TestPlayersNoticeSummaryCountsAndOrdersNotices is wave-7 re-audit item
 // 4's own decisive unit coverage for playersNoticeSummary (page.server.go):
 // the count must match exactly how many of the seven notice conditions
-// are true, and firstKind must name the FIRST one true in page.gsx's own
-// source order (flash, error, demo, public_entry, fa_closed, pool_status,
-// matchup) — the same order the template's own always-visible slot and
+// are true, and firstKind names the highest-priority one (error, flash,
+// demo, public_entry, fa_closed, pool_status, matchup). The template's
+// always-visible slot and
 // phone-only <details> overflow slot both key off.
 func TestPlayersNoticeSummaryCountsAndOrdersNotices(t *testing.T) {
 	base := func() map[string]any {
@@ -42,6 +42,16 @@ func TestPlayersNoticeSummaryCountsAndOrdersNotices(t *testing.T) {
 		}
 		if first != "matchup" {
 			t.Errorf("firstKind = %q, want \"matchup\"", first)
+		}
+	})
+
+	t.Run("a rejected move stays visible alongside a success", func(t *testing.T) {
+		data := base()
+		data["has_notice"] = true
+		data["has_players_error"] = true
+		count, first := playersNoticeSummary(data)
+		if count != 2 || first != "error" {
+			t.Fatalf("got %d notices with %q first; want 2 and error first", count, first)
 		}
 	})
 

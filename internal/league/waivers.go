@@ -330,6 +330,82 @@ func gameFinalAt(g GameInfo) time.Time {
 // names an owner; ON WAIVERS while a drop's clear window is still open or
 // the player's own game has started and that week's clear run has not
 // arrived; FREE AGENT otherwise.
+type precomputedWaiverLookup struct {
+	owner     map[string]string
+	lastDrops map[string]struct {
+		at     time.Time
+		origin string
+	}
+	kickoffByTeam map[string]struct {
+		status waiverStatus
+		held   bool
+	}
+}
+
+func newPrecomputedWaiverLookup(state PersistedState, owner map[string]string) *precomputedWaiverLookup {
+	drops := make(map[string]struct {
+		at     time.Time
+		origin string
+	})
+	for _, txn := range state.Transactions {
+		if !isFreeAgencyDrop(txn) {
+			continue
+		}
+		for _, drop := range txn.Drops {
+			if drop.PlayerID == "" {
+				continue
+			}
+			if prev, ok := drops[drop.PlayerID]; !ok || txn.At.After(prev.at) {
+				drops[drop.PlayerID] = struct {
+					at     time.Time
+					origin string
+				}{at: txn.At, origin: txn.Type}
+			}
+		}
+	}
+	return &precomputedWaiverLookup{
+		owner:     owner,
+		lastDrops: drops,
+		kickoffByTeam: make(map[string]struct {
+			status waiverStatus
+			held   bool
+		}, 32),
+	}
+}
+
+func (l *precomputedWaiverLookup) status(cfg Config, games []GameInfo, playerID, nflTeam string, now time.Time) waiverStatus {
+	if l.owner[playerID] != "" {
+		return waiverStatus{State: AvailabilityRostered}
+	}
+	status := waiverStatus{State: AvailabilityFreeAgent}
+	if drop, ok := l.lastDrops[playerID]; ok {
+		clears := clearsAt(cfg, drop.at)
+		if drop.origin == "auto-drop" {
+			clears = deferredClearsAt(cfg, games, drop.at)
+		}
+		if now.Before(clears) {
+			status = waiverStatus{State: AvailabilityOnWaivers, ResolvesAt: clears, Reason: "dropped"}
+		}
+	}
+	teamKey := strings.ToUpper(strings.TrimSpace(nflTeam))
+	cachedKickoff, seenTeam := l.kickoffByTeam[teamKey]
+	if !seenTeam {
+		koStatus, held := kickoffWaiverStatus(cfg, games, nflTeam, now)
+		cachedKickoff = struct {
+			status waiverStatus
+			held   bool
+		}{status: koStatus, held: held}
+		l.kickoffByTeam[teamKey] = cachedKickoff
+	}
+	if cachedKickoff.held {
+		if status.ResolvesAt.After(cachedKickoff.status.ResolvesAt) {
+			return status
+		}
+		return cachedKickoff.status
+	}
+	return status
+}
+
 func playerWaiverStatus(state PersistedState, cfg Config, games []GameInfo, playerID, nflTeam string, now time.Time) waiverStatus {
 	owner := rosterOwner(currentRosters(state))
 	if owner[playerID] != "" {
@@ -377,9 +453,9 @@ func waiverProcessClock(cfg Config) (hour, minute int, loc *time.Location) {
 			minute = m
 		}
 	}
-	loc, err := time.LoadLocation(cfg.Timezone)
+	loc, err := cachedLoadLocation(cfg.Timezone)
 	if err != nil || loc == nil {
-		loc, _ = time.LoadLocation(DefaultDraftTZ)
+		loc, _ = cachedLoadLocation(DefaultDraftTZ)
 	}
 	if loc == nil {
 		loc = time.UTC

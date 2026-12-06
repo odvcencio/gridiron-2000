@@ -3,13 +3,22 @@ package trades
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"html"
 	"net/http"
 	"strings"
+	"sync"
 
 	"gridiron-2000/internal/league"
+	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/route"
 	"m31labs.dev/gosx/session"
 )
+
+const tradesCSRFPlaceholder = "__gosx_csrf_etag__"
+
+var loadTradesPageProgram = sync.OnceValues(func() (*ir.Program, error) {
+	return route.LoadFileProgramHere("page.gsx")
+})
 
 // Trade Desk convergence uses the same four-second cadence as the league
 // heartbeat. Action responses publish the same signal for an immediate
@@ -73,20 +82,23 @@ func tradesFragmentHandler(allowed func(*http.Request) bool, load func(*http.Req
 			http.Error(writer, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
-		html, err := render(data, request)
+		rendered, err := render(data, request)
 		if err != nil {
 			http.Error(writer, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
-		etag := tradesFragmentETag(html)
+		etag := tradesFragmentETagForRequest(request, rendered)
 		writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 		writer.Header().Set("ETag", etag)
 		if tradesETagMatches(request.Header.Get("If-None-Match"), etag) {
 			writer.WriteHeader(http.StatusNotModified)
 			return
 		}
+		if strings.Contains(rendered, tradesCSRFPlaceholder) {
+			rendered = strings.ReplaceAll(rendered, tradesCSRFPlaceholder, html.EscapeString(session.Token(request)))
+		}
 		writer.WriteHeader(http.StatusOK)
-		_, _ = writer.Write([]byte(html))
+		_, _ = writer.Write([]byte(rendered))
 	})
 }
 
@@ -95,8 +107,20 @@ func setTradesFragmentPrivacyHeaders(writer http.ResponseWriter) {
 	writer.Header().Set("Vary", "Cookie")
 }
 
-func tradesFragmentETag(html string) string {
-	digest := sha256.Sum256([]byte(html))
+func tradesFragmentETag(rendered string) string {
+	digest := sha256.Sum256([]byte(rendered))
+	return `"` + hex.EncodeToString(digest[:]) + `"`
+}
+
+func tradesFragmentETagForRequest(request *http.Request, rendered string) string {
+	cookie := ""
+	if request != nil {
+		cookie = request.Header.Get("Cookie")
+	}
+	if cookie == "" {
+		return tradesFragmentETag(rendered)
+	}
+	digest := sha256.Sum256([]byte(cookie + "\x00" + rendered))
 	return `"` + hex.EncodeToString(digest[:]) + `"`
 }
 
@@ -110,8 +134,8 @@ func tradesETagMatches(header, current string) bool {
 	return false
 }
 
-func tradesFragmentRender(data map[string]any, request *http.Request) (string, error) {
-	program, err := route.LoadFileProgramHere("page.gsx")
+func tradesFragmentRender(data map[string]any, _ *http.Request) (string, error) {
+	program, err := loadTradesPageProgram()
 	if err != nil {
 		return "", err
 	}
@@ -119,7 +143,7 @@ func tradesFragmentRender(data map[string]any, request *http.Request) (string, e
 		Values: map[string]any{
 			"data": data,
 			"csrf": map[string]any{
-				"token": session.Token(request),
+				"token": tradesCSRFPlaceholder,
 				"field": "csrf_token",
 			},
 		},

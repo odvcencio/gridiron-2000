@@ -484,6 +484,27 @@ func TestPickemManagerLabelsDistinguishSharedNames(t *testing.T) {
 		names[trophyManagerKey(orange)] != "Sam D Rivera Gómez" || names[trophyManagerKey(coManager)] != "Sam Rivera Gómez" {
 		t.Errorf("trophy names = %v, want separate labels for each manager", names)
 	}
+	ledger := svc.pickemGamePickLedger(state, games[0], state.PickemMarkets["game"], games, aqua, now)
+	if len(ledger) != 2 || ledger[0].Name != "Sam A Rivera Gómez" || ledger[1].Name != "Sam D Rivera Gómez" {
+		t.Errorf("pickem ledger chips = %+v, want disambiguated manager labels with initials", ledger)
+	}
+	svc.SetScheduleSource(func() []GameInfo { return games })
+	recap := svc.lockerWeekRecapBody(state, ScheduleWeek{
+		Week:     1,
+		ClosedAt: now.Add(-time.Minute),
+		Matchups: []LeagueMatchup{{ID: "m1", Week: 1, HomeTeamID: "team-2", AwayTeamID: "team-6", HomeScore: 110, AwayScore: 100, Final: true}},
+	})
+	if !strings.Contains(recap, "Pick'em Winner: Sam D Rivera Gómez") {
+		t.Errorf("locker recap = %q, want disambiguated Pick'em winner label", recap)
+	}
+	state.BlitzEntries = map[string]map[string]BlitzEntry{
+		aqua:   {"pre2": {Players: []string{"p1"}}},
+		orange: {"pre2": {Players: []string{"p1"}}},
+	}
+	blitzBoard := svc.blitzLeaderboard(state, "pre2", nil, nil, nil, playerPool{}, now)
+	if len(blitzBoard) != 2 || blitzBoard[0]["name"] != "Sam A Rivera Gómez" || blitzBoard[1]["name"] != "Sam D Rivera Gómez" {
+		t.Errorf("blitz leaderboard = %+v, want disambiguated manager labels with initials", blitzBoard)
+	}
 	if label := svc.pickemDisplayName(Member{TeamID: "team-2", Name: "Sam"}, aqua); label != "Sam A" {
 		t.Errorf("label with no saved surname = %q, want Sam A", label)
 	}

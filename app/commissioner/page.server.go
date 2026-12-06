@@ -6,15 +6,21 @@ import (
 	"encoding/hex"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"gridiron-2000/app/admin"
 	"gridiron-2000/internal/commissionerhq"
 	"gridiron-2000/internal/commissionerhq/v1fleet"
 	"gridiron-2000/internal/league"
+	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/route"
 	"m31labs.dev/gosx/server"
 )
+
+var loadCommissionerPageProgram = sync.OnceValues(func() (*ir.Program, error) {
+	return route.LoadFileProgramHere("page.gsx")
+})
 
 // localAdminAttention (J4 F29 residue, wave E) reads the same commissioner
 // attention data /admin's own Load callback reads, through the exact same
@@ -198,7 +204,7 @@ func fragmentHandler(
 			readout = readoutFromView(buildFleetView(reader(request.Context()), timeNow(), league.Default().LeagueLocation(), localAdminAttention(request)), true, federationEnabled)
 		}
 		readout = withHQV1Portfolio(request, readout, true)
-		program, err := route.LoadFileProgramHere("page.gsx")
+		program, err := loadCommissionerPageProgram()
 		if err != nil {
 			http.Error(writer, "The league readout is unavailable. Reload the page.", http.StatusInternalServerError)
 			return
@@ -228,8 +234,35 @@ func setCommissionerFragmentPrivacyHeaders(writer http.ResponseWriter) {
 }
 
 func commissionerFragmentETag(html string) string {
-	digest := sha256.Sum256([]byte(html))
+	digest := sha256.Sum256([]byte(stripCommissionerDateTimeISO(html)))
 	return `"` + hex.EncodeToString(digest[:]) + `"`
+}
+
+func stripCommissionerDateTimeISO(html string) string {
+	const needle = `datetime="`
+	idx := strings.Index(html, needle)
+	if idx < 0 {
+		return html
+	}
+	var out strings.Builder
+	out.Grow(len(html))
+	rest := html
+	for {
+		idx = strings.Index(rest, needle)
+		if idx < 0 {
+			out.WriteString(rest)
+			break
+		}
+		out.WriteString(rest[:idx+len(needle)])
+		rest = rest[idx+len(needle):]
+		end := strings.IndexByte(rest, '"')
+		if end < 0 {
+			out.WriteString(rest)
+			break
+		}
+		rest = rest[end:]
+	}
+	return out.String()
 }
 
 func commissionerETagMatches(header, current string) bool {

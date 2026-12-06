@@ -389,7 +389,8 @@ func (s *Service) pickemSeasonHighlights(state PersistedState, allGames []GameIn
 		var names []string
 		for _, w := range wins {
 			if w.Kind == kind {
-				names = append(names, s.pickemDisplayName(state.Members[w.Owner], w.Owner))
+				member, _ := memberByEmail(state.Members, w.Owner)
+				names = append(names, s.pickemDisplayName(member, w.Owner))
 				row.Value = w.Value
 			}
 		}

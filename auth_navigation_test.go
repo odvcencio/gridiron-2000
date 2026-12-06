@@ -381,7 +381,7 @@ func newGoogleOAuthFixtureWithMembership(t *testing.T, email string, membership 
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"sub":"test-user","email":"`+email+`","name":"Test Manager"}`)
+			_, _ = io.WriteString(w, `{"sub":"test-user","email":"`+email+`","email_verified":true,"name":"Test Manager"}`)
 		default:
 			http.NotFound(w, r)
 		}

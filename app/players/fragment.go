@@ -3,13 +3,22 @@ package players
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"html"
 	"net/http"
 	"strings"
+	"sync"
 
 	"gridiron-2000/internal/league"
+	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/route"
 	"m31labs.dev/gosx/session"
 )
+
+const playersCSRFPlaceholder = "__gosx_csrf_etag__"
+
+var loadPlayersPageProgram = sync.OnceValues(func() (*ir.Program, error) {
+	return route.LoadFileProgramHere("page.gsx")
+})
 
 // These regions deliberately share the league heartbeat cadence. A second
 // signed-in client therefore observes a successful waiver or roster change in
@@ -37,7 +46,7 @@ func PlayersPoolFragmentHandler(service *league.Service) http.Handler {
 func PlayersWaiverFragmentHandler(service *league.Service) http.Handler {
 	return playersFragmentHandler(
 		playersFragmentAccess(service),
-		func(request *http.Request) map[string]any { return service.PlayersDataReadOnly(request) },
+		func(request *http.Request) map[string]any { return service.PlayersWaiverDataReadOnly(request) },
 		"WaiverDeskRegion",
 	)
 }
@@ -82,20 +91,23 @@ func playersFragmentHandlerWithRenderer(allowed func(*http.Request) bool, load p
 			http.Error(writer, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
-		html, err := render(data, request)
+		rendered, err := render(data, request)
 		if err != nil {
 			http.Error(writer, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
-		etag := playersFragmentETag(html)
+		etag := playersFragmentETagForRequest(request, rendered)
 		writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 		writer.Header().Set("ETag", etag)
 		if playersETagMatches(request.Header.Get("If-None-Match"), etag) {
 			writer.WriteHeader(http.StatusNotModified)
 			return
 		}
+		if strings.Contains(rendered, playersCSRFPlaceholder) {
+			rendered = strings.ReplaceAll(rendered, playersCSRFPlaceholder, html.EscapeString(session.Token(request)))
+		}
 		writer.WriteHeader(http.StatusOK)
-		_, _ = writer.Write([]byte(html))
+		_, _ = writer.Write([]byte(rendered))
 	})
 }
 
@@ -104,8 +116,20 @@ func setPlayersFragmentPrivacyHeaders(writer http.ResponseWriter) {
 	writer.Header().Set("Vary", "Cookie")
 }
 
-func playersFragmentETag(html string) string {
-	digest := sha256.Sum256([]byte(html))
+func playersFragmentETag(rendered string) string {
+	digest := sha256.Sum256([]byte(rendered))
+	return `"` + hex.EncodeToString(digest[:]) + `"`
+}
+
+func playersFragmentETagForRequest(request *http.Request, rendered string) string {
+	cookie := ""
+	if request != nil {
+		cookie = request.Header.Get("Cookie")
+	}
+	if cookie == "" {
+		return playersFragmentETag(rendered)
+	}
+	digest := sha256.Sum256([]byte(cookie + "\x00" + rendered))
 	return `"` + hex.EncodeToString(digest[:]) + `"`
 }
 
@@ -119,8 +143,8 @@ func playersETagMatches(header, current string) bool {
 	return false
 }
 
-func playersFragmentRender(data map[string]any, request *http.Request, component string) (string, error) {
-	program, err := route.LoadFileProgramHere("page.gsx")
+func playersFragmentRender(data map[string]any, _ *http.Request, component string) (string, error) {
+	program, err := loadPlayersPageProgram()
 	if err != nil {
 		return "", err
 	}
@@ -128,7 +152,7 @@ func playersFragmentRender(data map[string]any, request *http.Request, component
 		Values: map[string]any{
 			"data": data,
 			"csrf": map[string]any{
-				"token": session.Token(request),
+				"token": playersCSRFPlaceholder,
 				"field": "csrf_token",
 			},
 		},

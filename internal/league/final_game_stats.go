@@ -200,9 +200,11 @@ func (s *Store) finalGameRecords(week int) []FinalGameStats {
 		}
 	}
 	sort.Strings(keys)
-	var records []FinalGameStats
+	records := make([]FinalGameStats, 0, len(keys))
 	for _, key := range keys {
-		records = append(records, cloneFinalGameStats(s.state.FinalGameStats[key]))
+		// Stored FinalGameStats records are immutable once committed (cloned on
+		// write in RecordFinalGameStats, never mutated by readers).
+		records = append(records, s.state.FinalGameStats[key])
 	}
 	return records
 }

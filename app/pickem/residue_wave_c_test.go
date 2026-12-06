@@ -1,62 +1,72 @@
 package pickem
 
 import (
-	"os"
-	"path/filepath"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"gridiron-2000/internal/league"
 )
 
-// TestPickemRowMovesProvenanceBehindADisclosure pins J3 F26: the frozen-
-// line provenance (state, lock time, spread numbers, as-of stamp, and
-// source) collapses to one compact state-and-lock line plus a closed-by-
-// default Details disclosure, so the pick buttons read as the row's
-// primary control instead of the smallest element in it.
-func TestPickemRowMovesProvenanceBehindADisclosure(t *testing.T) {
-	source, err := os.ReadFile("page.gsx")
+func TestPickemSlateSummarizesSharedFreezeAndKeepsExceptions(t *testing.T) {
+	games := []league.PickemGameRow{
+		{ID: "one", Label: "BUF @ MIA", AwayLine: "BUF +3.5", HomeLine: "MIA -3.5", SpreadState: "FROZEN LINE", SpreadLock: "FROZEN THU 7 PM"},
+		{ID: "two", Label: "KC @ DEN", AwayLine: "KC +2", HomeLine: "DEN -2", SpreadState: "FROZEN LINE", SpreadLock: "FROZEN THU 7 PM"},
+		{ID: "early", Label: "NYJ @ NE", SpreadState: "FROZEN LINE", SpreadLock: "FROZEN WED 1 PM"},
+		{ID: "void", Label: "DAL @ PHI", SpreadState: "NO LINE · VOID", MarketUnavailable: true},
+	}
+	req := httptest.NewRequest("GET", "/pickem?week=1", nil)
+	data := preparePickemData(map[string]any{"week": 1, "week_settled": false, "games": games}, req, "")
+	html, err := pickemFragmentRender(data, req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := string(source)
-	for _, want := range []string{
-		`<div class="pickem-market pickem-market--compact" data-state={props.Game.SpreadState}>`,
-		`<span class="pickem-market__state mono">`,
-		`<details class="pickem-market__provenance">`,
-		`<summary class="mono">Line details</summary>`,
-	} {
-		if !strings.Contains(page, want) {
-			t.Errorf("PickemRow missing %q", want)
+	body := strings.Join(strings.Fields(html), " ")
+	for _, want := range []string{"SOME LINES FROZEN · THU 7 PM", "FROZEN WED 1 PM", "NO LINE · VOID", "BUF +3.5", "MIA -3.5"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in slate: %s", want, body)
 		}
 	}
-	// The Details disclosure must render closed by default so the pick
-	// buttons stay the first decision a manager reads.
-	if idx := strings.Index(page, `<details class="pickem-market__provenance">`); idx < 0 || strings.Contains(page[idx:idx+60], " open") {
-		t.Error("pickem-market__provenance details must render closed by default")
+	if count := strings.Count(body, "THU 7 PM"); count != 1 {
+		t.Errorf("shared freeze appears %d times, want once", count)
+	}
+	if strings.Contains(body, "Line details") {
+		t.Error("obsolete line-details disclosure is still rendered")
 	}
 }
 
-// TestPickemButtonsCSSGrowsToPrimaryControlSize pins the companion CSS: the
-// pick buttons are sized larger than the shared .filter-button base rule,
-// reading as the row's primary control.
-func TestPickemButtonsCSSGrowsToPrimaryControlSize(t *testing.T) {
-	styles, err := os.ReadFile(filepath.Join("..", "..", "public", "styles.css"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	css := string(styles)
-	start := strings.Index(css, "/* J3 F26: the Pick'em row's provenance")
-	if start < 0 {
-		t.Fatal("styles.css is missing the J3 F26 pickem provenance block")
-	}
-	block := css[start:]
-	for _, want := range []string{
-		".pickem-market__provenance summary {",
-		".pickem-buttons .filter-button {",
-		"min-height: 2.75rem;",
-		"font-weight: 700;",
+func TestPickemSharedFreezeReflectsKnownRows(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		locks []string
+		want  string
+	}{
+		{"all", []string{"FROZEN THU", "FROZEN THU"}, "LINES FROZEN · THU"},
+		{"most", []string{"FREEZES THU", "FREEZES THU", "FROZEN WED"}, "MOST LINES FREEZE · THU"},
+		{"some and unknown", []string{"FROZEN THU", "FROZEN THU", "", ""}, "SOME LINES FROZEN · THU"},
+		{"different", []string{"FROZEN THU", "FROZEN WED"}, ""},
+		{"none", nil, ""},
 	} {
-		if !strings.Contains(block, want) {
-			t.Errorf("pickem residue CSS block missing %q", want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			games := make([]league.PickemGameRow, len(tc.locks))
+			for i, lock := range tc.locks {
+				games[i].SpreadLock = lock
+			}
+			_, got := pickemSharedFreeze(games)
+			if got != tc.want {
+				t.Fatalf("summary = %q, want %q", got, tc.want)
+			}
+		})
 	}
+	t.Run("void is not counted as a frozen line", func(t *testing.T) {
+		games := []league.PickemGameRow{
+			{SpreadLock: "FROZEN THU", SpreadState: "FROZEN LINE"},
+			{SpreadLock: "FROZEN THU", SpreadState: "FROZEN LINE"},
+			{SpreadLock: "FROZEN THU", SpreadState: "NO LINE · VOID", MarketUnavailable: true},
+		}
+		_, got := pickemSharedFreeze(games)
+		if got != "MOST LINES FROZEN · THU" {
+			t.Fatalf("summary = %q, want a summary that excludes the void line", got)
+		}
+	})
 }

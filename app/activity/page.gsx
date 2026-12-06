@@ -16,7 +16,7 @@ package activity
 // not a postseason status card; /matchups already carries that context
 // as its own primary subject.
 func Page() Node {
-	return <main class="page board-page activity-page" id="main-content" data-gosx-revalidate-interval="4s" data-gosx-revalidate-src="/api/league/version">
+	return <main class="page board-page activity-page" id="main-content">
 		<section class="draft-masthead">
 			<div class="draft-masthead__copy">
 				<span class="signal-label">
@@ -106,7 +106,7 @@ func ActivityRegion() Node {
 				</Each>
 			</select>
 			<label class="mono" for="activity-search">SEARCH //</label>
-			<input id="activity-search" type="search" name="q" value={data.query} placeholder="Player, move, or team" inputmode="search" enterkeyhint="search" autocomplete="off"></input>
+			<input id="activity-search" type="search" name="q" value={data.query} placeholder="Keyword" inputmode="search" enterkeyhint="search" autocomplete="off"></input>
 			<If cond={data.page > 1}>
 				<input type="hidden" name="page" value={data.page}></input>
 			</If>
@@ -181,11 +181,11 @@ func ActivityRegion() Node {
 		<If cond={data.pages > 1}>
 			<nav class="pool-pagination" aria-label="Transaction feed pages">
 				<If cond={data.has_previous}>
-					<a class="filter-button" href={data.previous_href} data-gosx-link rel="prev">← Previous</a>
+					<a class="filter-button" href={data.previous_href} data-gosx-link data-gosx-prefetch="intent" rel="prev">← Previous</a>
 				</If>
 				<span class="mono">Page {data.page} / {data.pages}</span>
 				<If cond={data.has_next}>
-					<a class="filter-button" href={data.next_href} data-gosx-link rel="next">Next →</a>
+					<a class="filter-button" href={data.next_href} data-gosx-link data-gosx-prefetch="intent" rel="next">Next →</a>
 				</If>
 			</nav>
 		</If>

@@ -47,7 +47,17 @@ func buildPlayersContextualSessionHandler(t *testing.T, currentEmail *string) ht
 		t.Fatalf("session.New: %v", err)
 	}
 	handler := buildPlayersAuthenticatedHandler(t, currentEmail)
-	return sessions.Middleware(sessions.Protect(handler))
+	// The fake identity provider does not write a login session. Establish a
+	// session on its first authenticated GET, as the real sign-in flow does.
+	withFixtureSession := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.Header.Get("X-Test-User") != "" {
+			if store := session.Current(r); store != nil && store.String("fixture_identity") == "" {
+				store.Set("fixture_identity", r.Header.Get("X-Test-User"))
+			}
+		}
+		handler.ServeHTTP(w, r)
+	})
+	return sessions.Middleware(sessions.Protect(withFixtureSession))
 }
 
 func servePlayersContextualRequest(t *testing.T, handler http.Handler, method, target, email string, form url.Values, cookies map[string]*http.Cookie) *httptest.ResponseRecorder {

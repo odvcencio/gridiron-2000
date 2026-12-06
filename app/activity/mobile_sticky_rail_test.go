@@ -35,7 +35,7 @@ func TestActivityFilterRailIsStickyWithTopPaginationAndBackToTop(t *testing.T) {
 	if got := strings.Count(source, `class="pool-pagination pool-pagination--top"`); got != 1 {
 		t.Errorf(`page.gsx has %d top-of-list pagination navs, want 1 (ActivityRegion())`, got)
 	}
-	if !strings.Contains(source, `<input id="activity-search" type="search" name="q" value={data.query} placeholder="Player, move, or team" inputmode="search" enterkeyhint="search" autocomplete="off"></input>`) {
+	if !strings.Contains(source, `<input id="activity-search" type="search" name="q" value={data.query} placeholder="Keyword" inputmode="search" enterkeyhint="search" autocomplete="off"></input>`) {
 		t.Error("page.gsx missing search-field contract for id=\"activity-search\"")
 	}
 	if strings.Contains(source, "activity-sync-search") {

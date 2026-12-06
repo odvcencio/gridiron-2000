@@ -184,9 +184,14 @@ const BadgeOutputSizeLarge = 384
 // 16 motifs, 8 tones, and 2 sizes the whole keyspace is 256 entries at
 // most — unbounded is fine at this scale (the brief's own sizing note:
 // "≤14 teams").
+type badgeArtEntry struct {
+	data    []byte
+	version string
+}
+
 type badgeArtCache struct {
 	mu    sync.Mutex
-	cache map[string][]byte
+	cache map[string]badgeArtEntry
 }
 
 func badgeArtKey(motif, tone string, size int) string {
@@ -204,12 +209,12 @@ func badgeArtKey(motif, tone string, size int) string {
 // downscale to size, the same Catmull-Rom scaler the avatar-upload
 // pipeline already uses for the same category of "shrink to a fixed
 // square" problem.
-func (s *Service) tintedBadgePNG(motif, tone string, size int) ([]byte, error) {
+func (s *Service) tintedBadgeEntry(motif, tone string, size int) (badgeArtEntry, error) {
 	// Keep the catalog gate immediately beside the filesystem path join. A
 	// persisted value is not trusted merely because it came from the store:
 	// pre-v1 databases may still contain a retired or otherwise hostile slug.
 	if !knownMotif(motif) {
-		return nil, ErrBadgeUnknownMotif
+		return badgeArtEntry{}, ErrBadgeUnknownMotif
 	}
 	key := badgeArtKey(motif, tone, size)
 	s.badgeArt.mu.Lock()
@@ -219,39 +224,49 @@ func (s *Service) tintedBadgePNG(motif, tone string, size int) ([]byte, error) {
 	}
 	s.badgeArt.mu.Unlock()
 
-	hex, ok := BadgeToneHex(tone)
+	hexColor, ok := BadgeToneHex(tone)
 	if !ok {
-		return nil, fmt.Errorf("unknown tone %q", tone)
+		return badgeArtEntry{}, fmt.Errorf("unknown tone %q", tone)
 	}
-	toneR, toneG, toneB, err := parseHexColor(hex)
+	toneR, toneG, toneB, err := parseHexColor(hexColor)
 	if err != nil {
-		return nil, err
+		return badgeArtEntry{}, err
 	}
 	path := filepath.Join(s.motifDir(), motif+".png")
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return badgeArtEntry{}, err
 	}
 	defer f.Close()
 	src, err := png.Decode(f)
 	if err != nil {
-		return nil, err
+		return badgeArtEntry{}, err
 	}
 	tinted := tintMotif(src, toneR, toneG, toneB)
 	scaled := centerSquareAndScale(tinted, size)
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, scaled); err != nil {
-		return nil, err
+		return badgeArtEntry{}, err
 	}
 	encoded := buf.Bytes()
+	digest := sha256.Sum256(encoded)
+	entry := badgeArtEntry{data: encoded, version: hex.EncodeToString(digest[:])}
 
 	s.badgeArt.mu.Lock()
 	if s.badgeArt.cache == nil {
-		s.badgeArt.cache = map[string][]byte{}
+		s.badgeArt.cache = map[string]badgeArtEntry{}
 	}
-	s.badgeArt.cache[key] = encoded
+	s.badgeArt.cache[key] = entry
 	s.badgeArt.mu.Unlock()
-	return encoded, nil
+	return entry, nil
+}
+
+func (s *Service) tintedBadgePNG(motif, tone string, size int) ([]byte, error) {
+	entry, err := s.tintedBadgeEntry(motif, tone, size)
+	if err != nil {
+		return nil, err
+	}
+	return entry.data, nil
 }
 
 // tintMotif renders src — near-white line art on transparency, with every
@@ -338,6 +353,23 @@ func (s *Service) BadgeImageLarge(teamID string) (data []byte, version string, o
 	return s.badgeImageSized(teamID, BadgeOutputSizeLarge)
 }
 
+func (s *Service) teamSeedTone(teamID string) string {
+	s.teamsMu.RLock()
+	for _, t := range s.teams {
+		if t.ID == teamID {
+			s.teamsMu.RUnlock()
+			return t.Tone
+		}
+	}
+	s.teamsMu.RUnlock()
+	for _, t := range defaultTeams() {
+		if t.ID == teamID {
+			return t.Tone
+		}
+	}
+	return ""
+}
+
 func (s *Service) badgeImageSized(teamID string, size int) (data []byte, version string, ok bool) {
 	if !knownTeam(teamID) || !s.store.IdentityHealthy() {
 		return nil, "", false
@@ -346,20 +378,18 @@ func (s *Service) badgeImageSized(teamID string, size int) (data []byte, version
 	if !claimed {
 		return nil, "", false
 	}
-	// This is deliberately immediately before tintedBadgePNG's artwork path
-	// gate. Invalid persisted claims are stripped by state normalization, but
-	// this second check keeps a future store/read path from turning arbitrary
-	// state into a filesystem path.
+	return s.badgeImageForMotifTone(motif, s.teamSeedTone(teamID), size)
+}
+
+func (s *Service) badgeImageForMotifTone(motif, tone string, size int) (data []byte, version string, ok bool) {
 	if !knownMotif(motif) {
 		return nil, "", false
 	}
-	team := s.teamByID(teamID)
-	data, err := s.tintedBadgePNG(motif, team.Tone, size)
+	entry, err := s.tintedBadgeEntry(motif, tone, size)
 	if err != nil {
 		return nil, "", false
 	}
-	digest := sha256.Sum256(data)
-	return data, hex.EncodeToString(digest[:]), true
+	return entry.data, entry.version, true
 }
 
 // ClaimBadge sets teamID's badge to motif. Order of checks matters, the

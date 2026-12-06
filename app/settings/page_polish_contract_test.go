@@ -154,7 +154,7 @@ func TestSettingsPageRendersDeliveryTruthAndCurrentMarkers(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"EMAIL NOT CONFIGURED",
-		"EMAIL ONLY // SMS NOT SUPPORTED",
+		"EMAIL // SMS NOT SUPPORTED",
 		"Preferences saved for",
 		"aria-pressed=\"true\"",
 		"data-current=\"true\"",
@@ -206,10 +206,10 @@ func TestSettingsPageNoTransportRowsAndSectionNoticeMatchDeliveryTruth(t *testin
 		t.Fatalf("GET / (settings page) = %d, want 200; body: %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "Email delivery is not configured on this league; these preferences apply once it is.") {
+	if !strings.Contains(body, "Email delivery is not configured; these settings still apply to enabled devices.") {
 		t.Errorf("settings render missing the live-delivery section's no-transport notice: %s", body)
 	}
-	if !strings.Contains(body, "On · sends once email is set up") && !strings.Contains(body, "Off · will not send, even after email is set up") {
+	if !strings.Contains(body, "On · email unavailable") && !strings.Contains(body, "Off · no notifications while off") {
 		t.Errorf("settings render has no row stating its no-transport state: %s", body)
 	}
 	if strings.Contains(body, "Current state: ON</span>") || strings.Contains(body, "Current state: OFF</span>") {
@@ -260,10 +260,10 @@ func TestSettingsPageRendersBothNoTransportStates(t *testing.T) {
 		t.Fatalf("GET / (settings page) = %d, want 200; body: %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	if !strings.Contains(body, "On · sends once email is set up") {
+	if !strings.Contains(body, "On · email unavailable") {
 		t.Errorf("settings render missing the ON, no-transport state sentence: %s", body)
 	}
-	if !strings.Contains(body, "Off · will not send, even after email is set up") {
+	if !strings.Contains(body, "Off · no notifications while off") {
 		t.Errorf("settings render missing the OFF, no-transport state sentence: %s", body)
 	}
 	if strings.Contains(body, "sends once email is configured") {

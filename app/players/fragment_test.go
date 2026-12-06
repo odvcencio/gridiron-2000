@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"gridiron-2000/internal/league"
+	"m31labs.dev/gosx/session"
 )
 
 func TestPlayersFragmentURLPreservesBrowseState(t *testing.T) {
@@ -214,4 +215,58 @@ func TestPlayersFragmentConcurrentReads(t *testing.T) {
 		}()
 	}
 	wait.Wait()
+}
+
+func TestPlayersFragmentETagRemainsStableAcrossSessionCSRFMaskRotation(t *testing.T) {
+	sessions := session.MustNew("0123456789abcdef0123456789abcdef", session.Options{
+		AllowInsecure: true,
+	})
+	inner := playersFragmentHandlerWithRenderer(
+		func(*http.Request) bool { return true },
+		func(*http.Request) map[string]any { return map[string]any{} },
+		func(_ map[string]any, _ *http.Request) (string, error) {
+			return `<form><input type="hidden" name="csrf_token" value="` + playersCSRFPlaceholder + `"></form>`, nil
+		},
+	)
+	handler := sessions.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		session.Current(r).Set("viewer", "seat-1")
+		inner.ServeHTTP(w, r)
+	}))
+
+	first := httptest.NewRecorder()
+	handler.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/players/fragment/waivers", nil))
+	if first.Code != http.StatusOK {
+		t.Fatalf("first status = %d", first.Code)
+	}
+	if strings.Contains(first.Body.String(), playersCSRFPlaceholder) || !strings.Contains(first.Body.String(), "masked:") {
+		t.Fatalf("expected live masked CSRF token in 200 body, got %q", first.Body.String())
+	}
+	cookies := first.Result().Cookies()
+	if len(cookies) == 0 {
+		t.Fatal("expected session cookie")
+	}
+	etag := first.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("expected ETag")
+	}
+
+	secondReq := httptest.NewRequest(http.MethodGet, "/players/fragment/waivers", nil)
+	for _, c := range cookies {
+		secondReq.AddCookie(c)
+	}
+	second := httptest.NewRecorder()
+	innerHandler := sessions.Middleware(inner)
+	innerHandler.ServeHTTP(second, secondReq)
+	secondETag := second.Header().Get("ETag")
+
+	thirdReq := httptest.NewRequest(http.MethodGet, "/players/fragment/waivers", nil)
+	for _, c := range cookies {
+		thirdReq.AddCookie(c)
+	}
+	thirdReq.Header.Set("If-None-Match", secondETag)
+	third := httptest.NewRecorder()
+	innerHandler.ServeHTTP(third, thirdReq)
+	if third.Code != http.StatusNotModified || third.Body.Len() != 0 {
+		t.Fatalf("expected 304 Not Modified on unchanged session poll despite rotating CSRF mask, got %d body=%q", third.Code, third.Body.String())
+	}
 }

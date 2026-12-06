@@ -120,10 +120,18 @@ const defaultBadgeCacheTTL = 30 * time.Second
 // ready to use: an empty tones map and a zero scanAt just force one scan
 // on first use.
 type badgeToneCache struct {
-	mu       sync.Mutex
-	scanAt   time.Time
-	tones    map[string]bool
-	versions map[string]string
+	mu            sync.Mutex
+	scanAt        time.Time
+	tones         map[string]bool
+	versions      map[string]string
+	largeTones    map[string]bool
+	largeVersions map[string]string
+}
+
+type motifMaskCache struct {
+	mu    sync.Mutex
+	root  string
+	hrefs map[string]string
 }
 
 // avatarEnvString reads key from the environment, trimmed, falling back to
@@ -489,6 +497,8 @@ func (s *Service) refreshBadgeToneCache() {
 	}
 	s.badgeCache.tones = scanDefaultBadgeTones(s.defaultBadgeDir())
 	s.badgeCache.versions = make(map[string]string, len(s.badgeCache.tones))
+	s.badgeCache.largeTones = scanDefaultBadgeTones(filepath.Join(s.defaultBadgeDir(), "large"))
+	s.badgeCache.largeVersions = make(map[string]string, len(s.badgeCache.largeTones))
 	s.badgeCache.scanAt = now
 }
 
@@ -538,10 +548,21 @@ func (s *Service) defaultBadgeHref(tone string) string {
 // cost here to amortize.
 func (s *Service) defaultBadgeLargeHref(tone string) string {
 	href := fmt.Sprintf("/avatars/defaults/large/%s.png", tone)
-	if version := hashedAssetQueryValue(s.defaultBadgeLargePath(tone)); version != "" {
+	s.refreshBadgeToneCache()
+	s.badgeCache.mu.Lock()
+	defer s.badgeCache.mu.Unlock()
+	if version, cached := s.badgeCache.largeVersions[tone]; cached {
+		if version == "" {
+			return href
+		}
 		return href + "?v=" + version
 	}
-	return href
+	version := hashedAssetQueryValue(s.defaultBadgeLargePath(tone))
+	s.badgeCache.largeVersions[tone] = version
+	if version == "" {
+		return href
+	}
+	return href + "?v=" + version
 }
 
 // MotifMaskHref returns the public URL for slug's small, CSS-mask export
@@ -569,11 +590,29 @@ func (s *Service) MotifMaskHref(slug string) string {
 	if slug == "" || !knownMotif(slug) {
 		return href
 	}
-	version := hashedAssetQueryValue(filepath.Join(s.motifDir(), "mask", slug+".png"))
-	if version == "" {
-		return href
+	dir := s.motifDir()
+	s.motifMasks.mu.Lock()
+	if s.motifMasks.root == dir && s.motifMasks.hrefs != nil {
+		if cached, ok := s.motifMasks.hrefs[slug]; ok {
+			s.motifMasks.mu.Unlock()
+			return cached
+		}
 	}
-	return href + "?v=" + version
+	s.motifMasks.mu.Unlock()
+
+	version := hashedAssetQueryValue(filepath.Join(dir, "mask", slug+".png"))
+	resolved := href
+	if version != "" {
+		resolved = href + "?v=" + version
+	}
+	s.motifMasks.mu.Lock()
+	if s.motifMasks.root != dir || s.motifMasks.hrefs == nil {
+		s.motifMasks.root = dir
+		s.motifMasks.hrefs = make(map[string]string, len(BadgeMotifs))
+	}
+	s.motifMasks.hrefs[slug] = resolved
+	s.motifMasks.mu.Unlock()
+	return resolved
 }
 
 // hashedAssetQueryValue reads path and returns the first 8 hex bytes (32
@@ -637,11 +676,11 @@ func (s *Service) avatarView(teamID, tone string) (hasAvatar, hasImage bool, url
 		// closed if its immutable object is missing or corrupt.
 		return true, true, fmt.Sprintf("/avatars/custom/%s/%s.png", teamID, ref)
 	}
-	if _, ok := s.store.BadgeClaim(teamID); ok {
-		// The query value is the hash of the exact rendered PNG, not the
-		// mutable motif slug. This keeps a changed tone/render from being
-		// served from a URL whose bytes were cached under the old claim.
-		_, version, rendered := s.BadgeImage(teamID)
+	if motif, ok := s.store.BadgeClaim(teamID); ok {
+		if tone == "" {
+			tone = s.teamSeedTone(teamID)
+		}
+		_, version, rendered := s.badgeImageForMotifTone(motif, tone, BadgeOutputSize)
 		if !rendered {
 			return false, false, ""
 		}
@@ -670,8 +709,11 @@ func (s *Service) avatarViewLarge(teamID, tone string) (hasAvatar, hasImage bool
 	if ref, referenced := s.store.AvatarRef(teamID); referenced {
 		return true, true, fmt.Sprintf("/avatars/custom/%s/%s.png", teamID, ref)
 	}
-	if _, ok := s.store.BadgeClaim(teamID); ok {
-		_, version, rendered := s.BadgeImageLarge(teamID)
+	if motif, ok := s.store.BadgeClaim(teamID); ok {
+		if tone == "" {
+			tone = s.teamSeedTone(teamID)
+		}
+		_, version, rendered := s.badgeImageForMotifTone(motif, tone, BadgeOutputSizeLarge)
 		if !rendered {
 			return false, false, ""
 		}
@@ -696,8 +738,24 @@ func (s *Service) defaultBadgeLargeExists(tone string) bool {
 	if tone == "" {
 		return false
 	}
-	_, err := os.Stat(s.defaultBadgeLargePath(tone))
-	return err == nil
+	s.refreshBadgeToneCache()
+	s.badgeCache.mu.Lock()
+	if s.badgeCache.largeTones[tone] {
+		s.badgeCache.mu.Unlock()
+		return true
+	}
+	s.badgeCache.mu.Unlock()
+	info, err := os.Stat(s.defaultBadgeLargePath(tone))
+	if err != nil || info.IsDir() {
+		return false
+	}
+	s.badgeCache.mu.Lock()
+	if s.badgeCache.largeTones == nil {
+		s.badgeCache.largeTones = map[string]bool{}
+	}
+	s.badgeCache.largeTones[tone] = true
+	s.badgeCache.mu.Unlock()
+	return true
 }
 
 // defaultBadgeLargePath resolves the BadgeOutputSizeLarge counterpart of

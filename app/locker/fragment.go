@@ -3,13 +3,22 @@ package locker
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"html"
 	"net/http"
 	"strings"
+	"sync"
 
 	"gridiron-2000/internal/league"
+	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/route"
 	"m31labs.dev/gosx/session"
 )
+
+const lockerCSRFPlaceholder = "__gosx_csrf_etag__"
+
+var loadLockerPageProgram = sync.OnceValues(func() (*ir.Program, error) {
+	return route.LoadFileProgramHere("page.gsx")
+})
 
 // LockerFragmentHandler serves the board region as a private, no-store
 // HTML fragment (activity's ActivityFragmentHandler precedent). Access is
@@ -23,7 +32,7 @@ func LockerFragmentHandler(service *league.Service) http.Handler {
 		lockerFragmentAccess(service),
 		func(request *http.Request) map[string]any {
 			data := service.LockerDataReadOnly(request)
-			return prepareLockerData(data, request, "", "", session.Token(request))
+			return prepareLockerData(data, request, "", "", lockerCSRFPlaceholder)
 		},
 	)
 }
@@ -66,20 +75,23 @@ func lockerFragmentHandlerWithRenderer(allowed func(*http.Request) bool, load fu
 			http.Error(writer, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
-		html, err := render(data)
+		rendered, err := render(data)
 		if err != nil {
 			http.Error(writer, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
-		etag := lockerFragmentETag(html)
+		etag := lockerFragmentETagForRequest(request, rendered)
 		writer.Header().Set("Content-Type", "text/html; charset=utf-8")
 		writer.Header().Set("ETag", etag)
 		if lockerETagMatches(request.Header.Get("If-None-Match"), etag) {
 			writer.WriteHeader(http.StatusNotModified)
 			return
 		}
+		if strings.Contains(rendered, lockerCSRFPlaceholder) {
+			rendered = strings.ReplaceAll(rendered, lockerCSRFPlaceholder, html.EscapeString(session.Token(request)))
+		}
 		writer.WriteHeader(http.StatusOK)
-		_, _ = writer.Write([]byte(html))
+		_, _ = writer.Write([]byte(rendered))
 	})
 }
 
@@ -88,8 +100,20 @@ func setLockerFragmentPrivacyHeaders(writer http.ResponseWriter) {
 	writer.Header().Set("Vary", "Cookie")
 }
 
-func lockerFragmentETag(html string) string {
-	digest := sha256.Sum256([]byte(html))
+func lockerFragmentETag(rendered string) string {
+	digest := sha256.Sum256([]byte(rendered))
+	return `"` + hex.EncodeToString(digest[:]) + `"`
+}
+
+func lockerFragmentETagForRequest(request *http.Request, rendered string) string {
+	cookie := ""
+	if request != nil {
+		cookie = request.Header.Get("Cookie")
+	}
+	if cookie == "" {
+		return lockerFragmentETag(rendered)
+	}
+	digest := sha256.Sum256([]byte(cookie + "\x00" + rendered))
 	return `"` + hex.EncodeToString(digest[:]) + `"`
 }
 
@@ -104,7 +128,7 @@ func lockerETagMatches(header, current string) bool {
 }
 
 func lockerFragmentRender(data map[string]any) (string, error) {
-	program, err := route.LoadFileProgramHere("page.gsx")
+	program, err := loadLockerPageProgram()
 	if err != nil {
 		return "", err
 	}

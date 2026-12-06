@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -12,7 +11,6 @@ import (
 	"html"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -46,8 +44,6 @@ import (
 	"gridiron-2000/internal/wire"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/auth"
-	"m31labs.dev/gosx/buildmanifest"
-	runtimehost "m31labs.dev/gosx/client/runtime/host"
 	"m31labs.dev/gosx/route"
 	"m31labs.dev/gosx/server"
 	"m31labs.dev/gosx/session"
@@ -294,7 +290,12 @@ func harnessProvider(sessionAuth *auth.Manager, membership interface {
 			name = email
 		}
 		register(email, name)
-		return auth.User{ID: email, Email: email, Name: name}, true
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && !session.HasState(r) {
+			if store := session.Current(r); store != nil {
+				store.Set("harness_user", email)
+			}
+		}
+		return auth.User{ID: email, Email: email, EmailVerified: true, Name: name}, true
 	})
 }
 
@@ -389,20 +390,6 @@ func faviconHandler() http.Handler {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		http.ServeContent(w, r, "favicon.ico", time.Time{}, bytes.NewReader(faviconICO))
 	})
-}
-
-// navigationScriptNonceAttr renders nonce as a ` nonce="..."` attribute
-// fragment, or an empty string when nonce is empty — the same shape
-// GoSX's own unexported server.nonceAttr gives the framework's default
-// navigation script (server/navigation.go), reproduced here because that
-// helper is not exported and this app's replacement script (see
-// router.SetNavigationHead in BuildApp) needs the identical CSP-nonce
-// attribute.
-func navigationScriptNonceAttr(nonce string) string {
-	if nonce == "" {
-		return ""
-	}
-	return ` nonce="` + html.EscapeString(nonce) + `"`
 }
 
 // csrfExemptClientEvents wraps protect (sessions.Protect) so it never
@@ -816,258 +803,19 @@ func runtimeAssetCORS(next http.Handler) http.Handler {
 	})
 }
 
-// preloadLinkOpen/preloadLinkFeatureHubMarker/htmlTagClose locate the
-// specific <link rel="preload" ... bootstrap-feature-hubs...> tag
-// dropFeatureHubPreload strips — see that function's own doc comment for
-// why byte-slice search, not a regexp import, is enough for one
-// fixed-shape tag.
-const (
-	preloadLinkOpen             = `<link rel="preload"`
-	preloadLinkFeatureHubMarker = "bootstrap-feature-hubs"
-	htmlTagClose                = ">"
-)
+func wireFragmentETag(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
+}
 
-// dropFeatureHubPreload fixes D18 in full (2026-09-02 draft-week audit,
-// coordinator addendum): runtimeAssetCORS above closes the CORS half of
-// this defect, but live investigation under this app's own strict CSP
-// (script-src ... 'nonce-...' 'strict-dynamic', main.go's
-// gridironSecurityPolicy) found a SECOND, deeper block — the framework's
-// own <link rel="preload" as="script" crossorigin="anonymous"> for the
-// bootstrap-feature-hubs runtime chunk carries no nonce, and
-// 'strict-dynamic' rejects any script-destined fetch without one
-// regardless of CORS headers (confirmed live: Chrome logs the CSP
-// violation and still double-fetches the chunk even with Access-Control-
-// Allow-Origin present). m31labs.dev/gosx@v0.53.11's own PageRuntime.
-// PreloadHints (server/runtime.go) has no nonce parameter at all — every
-// other GoSX-owned script tag on the page gets one from PageState.Head's
-// own HeadWithNonce call, but preload hints are hard-coded to skip it —
-// so no application-level Metadata/AddHead call can attach one here; the
-// gap is in the vendored framework, not this file. Per this defect's own
-// audit ("if the nonce is not reachable there, drop the preload rather
-// than ship a dead one"), this middleware strips the specific tag from
-// the rendered HTML instead of shipping a preload that CSP always
-// rejects — the consuming <script> (already same-origin, already
-// working per runtimeAssetCORS's own doc comment) is completely
-// unaffected; only the useless, CSP-blocked preload hint goes away.
-// Registered after EnableGzip in BuildApp (below) so it sees and edits
-// plain, uncompressed HTML — gzip (outermost in the middleware chain,
-// wrap()'s own last-added-runs-first order) compresses whatever this
-// middleware ultimately writes, not the other way around.
-//
-// Re-verified against m31labs.dev/gosx@v0.55.2
-// (2026-09-04, v0.55.0/v0.55.1's soft-navigation and Scene3D changes):
-// island.Renderer.PreloadHints (island/island.go) still emits the hubs
-// feature bundle's <link rel="preload" as="script" crossorigin="anonymous"
-// referrerpolicy="no-referrer"> with no nonce parameter, byte-identical to
-// v0.53.11 — this middleware is still required, not made obsolete by any
-// v0.54/v0.55 change.
-func dropFeatureHubPreload(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/fragment") || strings.Contains(r.URL.Path, "/fragment/") {
-			next.ServeHTTP(w, r)
-			return
+func wireFragmentETagMatches(header, etag string) bool {
+	for _, candidate := range strings.Split(header, ",") {
+		candidate = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(candidate), "W/"))
+		if candidate == "*" || candidate == etag {
+			return true
 		}
-		rec := &htmlCaptureWriter{ResponseWriter: w}
-		next.ServeHTTP(rec, r)
-		rec.flush()
-	})
-}
-
-// htmlCaptureWriter buffers a response body only long enough to strip
-// dropFeatureHubPreload's own single tag from an HTML document — every
-// other response (JSON, assets, SSE/websocket upgrades, which Write is
-// never called for) passes through untouched and unbuffered, decided by
-// contentTypeIsHTML at the first Write call, before any bytes are held.
-type htmlCaptureWriter struct {
-	http.ResponseWriter
-	status      int
-	wroteHeader bool
-	html        bool
-	htmlChecked bool
-	buf         bytes.Buffer
-}
-
-func (c *htmlCaptureWriter) WriteHeader(status int) {
-	c.status = status
-	c.wroteHeader = true
-}
-
-// Flush and Hijack pass straight through to the underlying
-// ResponseWriter, unbuffered: this wrapper's own body capture only ever
-// engages for a real text/html response (contentTypeIsHTML, above),
-// never for the WebSocket hub connections and SSE/chunked polling this
-// app's own draft room and live-scoring routes depend on — a plain
-// http.ResponseWriter embed satisfies http.Flusher/http.Hijacker only by
-// accident of the CONCRETE type underneath ever supporting them, which a
-// type assertion against THIS wrapper (net/http's own hijack/flush call
-// sites do exactly that) would silently fail without these, breaking
-// every hub connection and streamed response this middleware wraps.
-func (c *htmlCaptureWriter) Flush() {
-	if f, ok := c.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
 	}
-}
-
-func (c *htmlCaptureWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	h, ok := c.ResponseWriter.(http.Hijacker)
-	if !ok {
-		return nil, nil, errors.New("dropFeatureHubPreload: underlying ResponseWriter does not support Hijack")
-	}
-	return h.Hijack()
-}
-
-func (c *htmlCaptureWriter) Write(p []byte) (int, error) {
-	if !c.htmlChecked {
-		c.htmlChecked = true
-		c.html = contentTypeIsHTML(c.Header().Get("Content-Type"))
-	}
-	if !c.html {
-		c.commitHeader()
-		return c.ResponseWriter.Write(p)
-	}
-	return c.buf.Write(p)
-}
-
-func (c *htmlCaptureWriter) commitHeader() {
-	if c.wroteHeader {
-		c.ResponseWriter.WriteHeader(c.status)
-		c.wroteHeader = false
-	}
-}
-
-func (c *htmlCaptureWriter) flush() {
-	if !c.html {
-		c.commitHeader()
-		return
-	}
-	body := stripFeatureHubPreload(c.buf.Bytes())
-	c.Header().Set("Content-Length", intToDecimalString(len(body)))
-	if c.status == 0 {
-		c.status = http.StatusOK
-	}
-	c.ResponseWriter.WriteHeader(c.status)
-	_, _ = c.ResponseWriter.Write(body)
-}
-
-func contentTypeIsHTML(contentType string) bool {
-	return strings.HasPrefix(contentType, "text/html")
-}
-
-func intToDecimalString(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	digits := [20]byte{}
-	i := len(digits)
-	for n > 0 {
-		i--
-		digits[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(digits[i:])
-}
-
-// stripFeatureHubPreload removes every <link rel="preload" ...> tag whose
-// attributes mention bootstrap-feature-hubs, leaving every other tag (the
-// stylesheet/icon/manifest preloads this app's own Metadata.Links sets,
-// any other engine's preload hint) untouched. Returns the input
-// unmodified (same backing array, no copy) when no such tag is present —
-// the overwhelmingly common case once GoSX ships a nonce-aware
-// PreloadHints and this whole file can be deleted.
-func stripFeatureHubPreload(body []byte) []byte {
-	if !bytes.Contains(body, []byte(preloadLinkFeatureHubMarker)) {
-		return body
-	}
-	out := make([]byte, 0, len(body))
-	rest := body
-	for {
-		start := bytes.Index(rest, []byte(preloadLinkOpen))
-		if start < 0 {
-			out = append(out, rest...)
-			return out
-		}
-		end := bytes.Index(rest[start:], []byte(htmlTagClose))
-		if end < 0 {
-			out = append(out, rest...)
-			return out
-		}
-		end += start + len(htmlTagClose)
-		tag := rest[start:end]
-		if bytes.Contains(tag, []byte(preloadLinkFeatureHubMarker)) {
-			out = append(out, rest[:start]...)
-		} else {
-			out = append(out, rest[:end]...)
-		}
-		rest = rest[end:]
-	}
-}
-
-// textLayoutFeatureAliasPath is the clean, un-hashed URL the GoSX
-// bootstrap runtime's own client code falls back to when it lazily
-// fetches the text-layout feature chunk (00-textlayout.ts,
-// getTextLayoutFeatureScriptSrc): assets.bootstrapFeatureTextLayoutPath
-// (server.PageRuntimeSummary, m31labs.dev/gosx@v0.55.2) carries no field
-// for this feature — every OTHER lazy feature (islands, engines, hubs,
-// controllers) does — so that lookup always misses and the client walks
-// its own fallback chain straight to this hardcoded path. GoSX's generic
-// "/gosx/<name>" asset handler (server/runtime_assets.go) can resolve
-// this exact clean name too, through its own build-manifest compat
-// lookup, but only when a build.json sits directly at the runtime root
-// it resolves (server.ResolveAppRoot) — this app's own dev build writes
-// dist/build.json instead, one directory deeper, so that lookup also
-// misses and the request 404s. A TextBlock never gets browser-refined
-// (no clamp, no ellipsis, no measured line plan) with no visible error
-// beyond one console line, so item 1's own fix (text-flow wave,
-// 2026-09-05) mounts one direct route ahead of the generic handler,
-// serving the real hashed chunk from this app's own dist/build.json
-// instead. Fixed here, in this app, rather than the vendored framework;
-// remove this once GoSX ships either field.
-const textLayoutFeatureAliasPath = "/gosx/bootstrap-feature-textlayout.js"
-
-// serveTextLayoutFeatureAlias resolves the text-layout feature chunk's
-// real, content-hashed URL from root's own dist/build.json (the same
-// manifest GoSX's generic runtime-asset handler already trusts for the
-// hashed path itself) and redirects the browser there. A redirect, not a
-// direct proxy, because the hashed path is itself served correctly
-// already (runtimeManifestDirectAssetPath checks both root/assets and
-// root/dist/assets) — this route only needs to bridge the clean name to
-// that real path, and a dynamically inserted <script src> follows a
-// redirect exactly as it would a same-origin URL.
-//
-// Middleware, not app.Mount: App.Build's own dispatcher
-// (server/server.go buildDispatcher) checks its builtin/page mux —
-// which already claims "GET /gosx/" as a prefix route for
-// serveRuntimeAsset — before it ever falls through to the mountMux
-// app.Mount writes to, so a Mount call at this exact path is
-// unreachable dead code (the builtin prefix route always answers
-// first, 404 body and all). Middleware wraps the whole dispatcher, the
-// same layer dropFeatureHubPreload/runtimeAssetCORS above already use
-// to reach this same "/gosx/" prefix.
-func serveTextLayoutFeatureAlias(root string) func(http.Handler) http.Handler {
-	manifestPath := filepath.Join(root, "dist", "build.json")
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet && r.Method != http.MethodHead {
-				next.ServeHTTP(w, r)
-				return
-			}
-			if r.URL.Path != textLayoutFeatureAliasPath {
-				next.ServeHTTP(w, r)
-				return
-			}
-			manifest, err := buildmanifest.Load(manifestPath)
-			if err != nil {
-				next.ServeHTTP(w, r)
-				return
-			}
-			target := manifest.RuntimeURLs("/gosx/assets").BootstrapFeatureTextlayout
-			if strings.TrimSpace(target) == "" {
-				next.ServeHTTP(w, r)
-				return
-			}
-			http.Redirect(w, r, target, http.StatusFound)
-		})
-	}
+	return false
 }
 
 // BuildApp assembles the HTTP application from cfg. It starts no HTTP server
@@ -1216,6 +964,7 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	rt.starters = append(rt.starters, league.Default().StartRosterOps)
 	notifyMailer := mailer.FromEnv()
 	notifyQueue := notify.New(notificationSender(notifyMailer), log.Printf)
+	notifyQueue.SetOutboxHooks(nil, nil, notifyMailer.ResendKey != "" && (notifyMailer.ResendFrom != "" || notifyMailer.From != ""))
 	league.Default().SetNotifier(notifyQueue, notifyMailer.Enabled())
 	// Web push (internal/league/push.go, push_transport.go): on only when
 	// both VAPID keys are set. The private key stays inside the sender.
@@ -1242,8 +991,10 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	// (via notifyReady), so it is the single source of the spec's exact
 	// startup log line — no separate log call is needed here.
 	if notifyMailer.Enabled() {
-		rt.starters = append(rt.starters, func(context.Context) {
+		rt.starters = append(rt.starters, func(ctx context.Context) {
+			league.Default().RecoverNotificationOutbox()
 			notifyQueue.Start(notifyContext)
+			league.Default().StartNotificationOutbox(ctx)
 		})
 	}
 	rt.starters = append(rt.starters, league.Default().StartNotifier)
@@ -1368,7 +1119,11 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	// is per-request and cannot be baked into a file served byte-identical
 	// to every viewer, so this deliberately does not try), hashed the same
 	// way stylesheetHref is, for the identical reason.
+	manifestAsset := loadManifestAsset(root)
 	manifestHref := hashedPublicAssetHref(root, "manifest.webmanifest")
+	if manifestAsset != nil {
+		manifestHref = manifestAsset.href
+	}
 	appleTouchIconHref := hashedPublicAssetHref(root, "apple-touch-icon.png")
 	gridironBrowserScript := lineupDragPreviewScript + "\n" + teamTerminalScript + "\n" + refreshScrollScript
 	if pushEnabled {
@@ -1462,14 +1217,6 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 		}
 		return server.HTMLDocument(ctx.Document(appName, body))
 	})
-	// Serve the pinned GoSX navigation bundle through its precompressed,
-	// content-hashed runtime route. Deferred scripts execute in document order.
-	router.SetNavigationHead(func(nonce string) gosx.Node {
-		nonceAttr := navigationScriptNonceAttr(nonce)
-		return gosx.RawHTML(
-			`<script data-gosx-navigation="true" defer src="` + runtimehost.NavigationRuntimePath + `"` + nonceAttr + `></script>` +
-				`<script defer src="` + gridironBrowserHref + `"` + nonceAttr + `></script>`)
-	})
 
 	// Authentication and onboarding redirects belong to the file routes
 	// themselves. GoSX applies this middleware only after a page or action
@@ -1491,21 +1238,24 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	registerInviteConsumeRoutes(router, authManager, league.Default(), league.Default())
 
 	app := server.New()
-	// app.EnableNavigation() is deliberately NOT called: its default head
-	// builder is exactly what router.SetNavigationHead (above) replaces.
-	// Calling both would let App.Build's registerMountRoutes overwrite the
-	// router's own navigationHead field with the framework default the
-	// instant this app builds — see the comment beside that call.
+	app.EnableNavigation()
+	app.AddHeadDecorator(func(ctx *server.Context) (gosx.Node, bool) {
+		attrs := gosx.Attrs(
+			gosx.BoolAttr("defer"),
+			gosx.Attr("src", gridironBrowserHref),
+		)
+		if nonce := ctx.Nonce(); nonce != "" {
+			attrs = append(attrs, gosx.Attr("nonce", nonce))
+		}
+		return gosx.El("script", attrs), true
+	})
+	app.UseReadyCheck("persistence", server.ReadyCheckFunc(func(context.Context) error {
+		return league.Default().PersistenceError()
+	}))
 	app.EnableSecurityPolicy(gridironSecurityPolicy())
-	app.EnableGzip()
 	app.Use(stylesheet.middleware)
-	app.Use(dropFeatureHubPreload)
+	app.Use(manifestAsset.middleware)
 	app.Use(runtimeAssetCORS)
-	// Bridges the text-layout feature chunk's clean fallback URL to its
-	// real, content-hashed one — see serveTextLayoutFeatureAlias's own
-	// doc comment for why GoSX's generic runtime-asset handler cannot
-	// resolve this clean name on its own in this app's own dist/ layout.
-	app.Use(serveTextLayoutFeatureAlias(root))
 	app.Use(avatarMultipartEnvelopeLimit)
 	app.Use(sessions.Middleware)
 	app.Use(csrfExemptClientEvents(csrfFailureRenderer(sessions.Protect, stylesheetHref)))
@@ -1671,17 +1421,25 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	// It is a plain HTML fragment, not a JSON API, so it lives next to the page
 	// it serves rather than under mountOwnedDataAPI's external data contract.
 	app.Mount("GET /wire/fragment", requireLeagueAccess(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		writer.Header().Set("Cache-Control", "no-store")
-		writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+		writer.Header().Set("Cache-Control", "private, no-store")
+		writer.Header().Set("Vary", "Cookie")
 		node, err := wirepage.FeedFragmentWithError(request, signalFeed)
 		if err != nil {
 			http.Error(writer, "wire fragment unavailable", http.StatusInternalServerError)
 			return
 		}
-		_, _ = io.WriteString(writer, gosx.RenderHTML(node))
+		rendered := gosx.RenderHTML(node)
+		etag := wireFragmentETag(rendered)
+		writer.Header().Set("Content-Type", "text/html; charset=utf-8")
+		writer.Header().Set("ETag", etag)
+		if wireFragmentETagMatches(request.Header.Get("If-None-Match"), etag) {
+			writer.WriteHeader(http.StatusNotModified)
+			return
+		}
+		_, _ = io.WriteString(writer, rendered)
 	})))
 	app.API("GET /api/wire/pulse", func(ctx *server.Context) (any, error) {
-		ctx.NoStore()
+		ctx.Cache(server.CachePolicy{Private: true, NoCache: true, MustRevalidate: true})
 		return wirepage.PulseData(signalFeed), nil
 	})
 	app.Mount("GET /commissioner/fragment", commissionerpage.FragmentHandler(hqService))

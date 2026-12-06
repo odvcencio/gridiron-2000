@@ -81,11 +81,10 @@ var errPushOff = errors.New("push is not configured")
 const pushClientScript = `(function(){
   if (!("serviceWorker" in navigator)) { return; }
   navigator.serviceWorker.register("/sw.js").catch(function(){});
-  var form = document.getElementById("push-enable-form");
-  if (!form) { return; }
-  var field = form.querySelector("input[name=subscription]");
-  var status = document.getElementById("push-status");
-  function say(text){ if (status) { status.textContent = text; } }
+  function say(text){
+    var status = document.getElementById("push-status");
+    if (status) { status.textContent = text; }
+  }
   function toKey(b64){
     var pad = "=".repeat((4 - b64.length % 4) % 4);
     var raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
@@ -93,8 +92,11 @@ const pushClientScript = `(function(){
     for (var i = 0; i < raw.length; i++) { out[i] = raw.charCodeAt(i); }
     return out;
   }
-  form.addEventListener("submit", function(ev){
-    if (field.value) { return; }
+  document.addEventListener("submit", function(ev){
+    var form = ev.target && ev.target.id === "push-enable-form" ? ev.target : null;
+    if (!form) { return; }
+    var field = form.querySelector("input[name=subscription]");
+    if (!field || field.value) { return; }
     ev.preventDefault();
     if (!("PushManager" in window) || !("Notification" in window)) { say("This browser does not support push notifications."); return; }
     Notification.requestPermission().then(function(permission){

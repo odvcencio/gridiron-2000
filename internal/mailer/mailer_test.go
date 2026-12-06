@@ -1,7 +1,12 @@
 package mailer
 
 import (
+	"bytes"
 	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/mail"
 	"strings"
 	"testing"
 )
@@ -74,8 +79,8 @@ func TestBuildMessageComposesHeadersAndBody(t *testing.T) {
 		t.Fatal("message has no blank line separating headers from body")
 	}
 	body := message[headerEnd+4:]
-	if body != "Hello there.\nSee you at the draft." {
-		t.Errorf("body = %q, want it unchanged after the blank line", body)
+	if body != "Hello there.\r\nSee you at the draft." {
+		t.Errorf("body = %q, want SMTP-normalized line endings", body)
 	}
 
 	// Headers must all appear before the blank-line separator.
@@ -289,10 +294,46 @@ func TestBuildMessageWithHTMLIsMultipartAlternative(t *testing.T) {
 	if textIndex > htmlIndex {
 		t.Errorf("text part should appear before the html part:\n%s", message)
 	}
-	if !strings.Contains(message, "Hello there.\nSee you at the draft.") {
+	if !strings.Contains(message, "Hello there.\r\nSee you at the draft.") {
 		t.Errorf("message missing plain-text body:\n%s", message)
 	}
 	if !strings.Contains(message, "<p>Hello there.</p>") {
 		t.Errorf("message missing html body:\n%s", message)
+	}
+}
+
+func TestSMTPMessagePreservesUnicodeThroughMIME(t *testing.T) {
+	config := Config{From: "commissioner@example.com"}
+	subject := "DRAFT COMPLETE — José’s picks"
+	plain := "José drafted 🏈\nRound 1 — QB"
+	html := `<p>José drafted 🏈 — <a href="https://example.com/?a=1&amp;b=2">view</a></p>`
+	raw := config.buildMessage("manager@example.com", subject, plain, html, "")
+	for _, b := range raw {
+		if b >= 128 {
+			t.Fatal("SMTP message contains unencoded non-ASCII bytes")
+		}
+	}
+	message, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodedSubject, err := new(mime.WordDecoder).DecodeHeader(message.Header.Get("Subject"))
+	if err != nil || decodedSubject != subject {
+		t.Fatalf("subject = %q, error = %v", decodedSubject, err)
+	}
+	_, params, err := mime.ParseMediaType(message.Header.Get("Content-Type"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := multipart.NewReader(message.Body, params["boundary"])
+	for i, want := range []string{strings.ReplaceAll(plain, "\n", "\r\n"), html} {
+		part, err := reader.NextPart()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(part)
+		if err != nil || string(body) != want {
+			t.Errorf("part %d = %q, want %q (error %v)", i, body, want, err)
+		}
 	}
 }

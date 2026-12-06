@@ -426,6 +426,25 @@ func TestQueueDrainReturnsZeroWhenAlreadyEmpty(t *testing.T) {
 	}
 }
 
+func TestQueueCountsMessageBeforeDeliveryStarts(t *testing.T) {
+	counts := make(chan int32, 1)
+	var q *Queue
+	q, _ = newTestQueue(func(Message) error {
+		counts <- q.outstanding.Load()
+		return nil
+	}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	q.Start(ctx)
+	q.Enqueue(Message{Key: "in-flight"})
+	if got := <-counts; got != 1 {
+		t.Fatalf("outstanding during delivery = %d, want 1", got)
+	}
+	if got := q.Drain(time.Second); got != 0 {
+		t.Fatalf("outstanding after delivery = %d, want 0", got)
+	}
+}
+
 // TestQueueDrainWaitsForInFlightDelivery checks that Drain blocks while a
 // message is mid-delivery and returns 0 once that delivery completes,
 // rather than treating "not in the channel buffer" as "done" (finding m1).
@@ -531,5 +550,38 @@ func TestDeliverRetryWaitRespectsContextCancellation(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("logs = %v, want a shutdown-during-retry-wait line naming the key", logs())
+	}
+}
+
+func TestUrgentMessagesBypassNormalBacklog(t *testing.T) {
+	seen := make(chan string, 3)
+	q, _ := newTestQueue(func(m Message) error { seen <- m.Key; return nil }, nil)
+	q.Enqueue(Message{Key: "normal-1"})
+	q.Enqueue(Message{Key: "normal-2"})
+	q.Enqueue(Message{Key: "urgent", Urgent: true})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	q.Start(ctx)
+	for _, want := range []string{"urgent", "normal-1", "normal-2"} {
+		select {
+		case got := <-seen:
+			if got != want {
+				t.Fatalf("next delivered = %q, want %q", got, want)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for worker")
+		}
+	}
+}
+
+func TestUrgentBufferRemainsAvailableWhenNormalBufferIsFull(t *testing.T) {
+	q := New(func(Message) error { return nil }, nil)
+	for i := 0; i < queueCapacity; i++ {
+		if q.Enqueue(Message{Key: "normal"}) != EnqueueQueued {
+			t.Fatal("normal buffer filled early")
+		}
+	}
+	if got := q.Enqueue(Message{Key: "urgent", Urgent: true}); got != EnqueueQueued {
+		t.Fatalf("urgent enqueue = %s", got)
 	}
 }

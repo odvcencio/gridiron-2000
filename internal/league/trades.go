@@ -1407,14 +1407,12 @@ func (s *Service) recentlyExecutedTradeForTeam(state PersistedState, teamID stri
 }
 
 func (s *Service) tradesData(r *http.Request, readOnly bool) map[string]any {
+	state := s.store.Snapshot()
 	var viewer map[string]any
-	var state PersistedState
 	if readOnly {
-		state = s.store.Snapshot()
 		viewer = s.viewerReadOnly(r, state)
 	} else {
-		viewer = s.Viewer(r)
-		state = s.store.Snapshot()
+		viewer = s.viewerForSnapshot(r, state)
 	}
 	teamID, _ := viewer["team_id"].(string)
 	hasSeat, _ := viewer["has_seat"].(bool)
@@ -1445,18 +1443,27 @@ func (s *Service) tradesData(r *http.Request, readOnly bool) map[string]any {
 	// directly before that, a field nothing in this codebase ever
 	// populates from a real source, so every row read the same false zero
 	// regardless of whether a game had even kicked off.
+	seasonTotals, hasClosedWeeks := s.seasonPointsByKeyForState(state)
+	rosterOptionsMemo := make(map[string][]TradeRosterOption, 4)
 	rosterOptions := func(id string) []TradeRosterOption {
+		if cached, ok := rosterOptionsMemo[id]; ok {
+			return cached
+		}
 		out := make([]TradeRosterOption, 0, len(rosters[id]))
 		for _, playerID := range rosters[id] {
 			if p, ok := pool.byID[playerID]; ok {
 				byeLabel := ""
-				detailParts := []string{p.NFLTeam}
+				detailParts := make([]string, 0, 4)
+				detailParts = append(detailParts, p.NFLTeam)
 				if p.ByeWeek > 0 {
 					byeLabel = "Bye " + strconv.Itoa(p.ByeWeek)
 					detailParts = append(detailParts, byeLabel)
 				}
 				projection := fmt.Sprintf("%.1f", p.Projection)
-				seasonPoints := s.SeasonPointsText(state, p)
+				seasonPoints := "—"
+				if hasClosedWeeks {
+					seasonPoints = fmt.Sprintf("%.1f", seasonTotals[playerStatKey(p)])
+				}
 				detailParts = append(detailParts, "PROJ "+projection, "SEASON PTS "+seasonPoints)
 				out = append(out, TradeRosterOption{
 					ID: p.ID, Label: fmt.Sprintf("%s (%s)", p.Name, p.Position),
@@ -1466,16 +1473,18 @@ func (s *Service) tradesData(r *http.Request, readOnly bool) map[string]any {
 				})
 			}
 		}
+		rosterOptionsMemo[id] = out
 		return out
 	}
 
 	myOptions := rosterOptions(teamID)
-	counterparties := make([]TradeCounterparty, 0, len(s.Teams()))
-	for _, team := range s.Teams() {
-		if team.ID == teamID || !teamHasManager(state, team.ID) {
+	teamOrder := defaultTeamIDs()
+	counterparties := make([]TradeCounterparty, 0, len(teamOrder))
+	for _, candidateID := range teamOrder {
+		if candidateID == teamID || !teamHasManager(state, candidateID) {
 			continue
 		}
-		counterparties = append(counterparties, TradeCounterparty{ID: team.ID, Name: s.teamView(state, team.ID).Name})
+		counterparties = append(counterparties, TradeCounterparty{ID: candidateID, Name: s.teamView(state, candidateID).Name})
 	}
 
 	// The composer is a two-step managed form (roster-ops spec section
@@ -1491,7 +1500,7 @@ func (s *Service) tradesData(r *http.Request, readOnly bool) map[string]any {
 	composeCounterpartyName := ""
 	if canCompose && composeCounterpartyID != "" && knownTeam(composeCounterpartyID) && teamHasManager(state, composeCounterpartyID) {
 		composeOptions = rosterOptions(composeCounterpartyID)
-		composeCounterpartyName = s.teamByID(composeCounterpartyID).Name
+		composeCounterpartyName = s.teamView(state, composeCounterpartyID).Name
 	} else {
 		composeCounterpartyID = ""
 	}
@@ -1544,7 +1553,7 @@ func (s *Service) tradesData(r *http.Request, readOnly bool) map[string]any {
 	return map[string]any{
 		"viewer":                    viewer,
 		"public_entry":              publicEntry,
-		"league":                    s.leagueMapForViewer(r),
+		"league":                    s.leagueMapForSnapshot(r, state),
 		"recent_execution_visible":  recentOK,
 		"recent_execution_team":     recentOtherTeam,
 		"recent_execution_at":       recentAt,

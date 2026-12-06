@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
+	"mime/quotedprintable"
 	"net/http"
 	"net/smtp"
 	"os"
@@ -22,6 +24,10 @@ import (
 
 const defaultResendURL = "https://api.resend.com/emails"
 
+// resendHTTPClient is shared across Resend API calls so consecutive league
+// notifications reuse TLS/HTTP2 connections instead of handshaking per email.
+var resendHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
 // ErrSMTPTransport wraps every error SendMessage's SMTP path returns, so a
 // caller can tell an SMTP failure from a Resend failure with errors.Is
 // (finding M3). smtp.SendMail can return an error after the server already
@@ -29,6 +35,10 @@ const defaultResendURL = "https://api.resend.com/emails"
 // retries blindly risks a duplicate; a Resend failure carries no such risk
 // because its Idempotency-Key header protects a retry.
 var ErrSMTPTransport = errors.New("mailer: smtp transport error")
+
+// ErrRejected marks an explicit provider rejection that should not be
+// retried without an operator correcting the request or configuration.
+var ErrRejected = errors.New("mailer: provider rejected message")
 
 // Config holds the mail transport settings. Build one with FromEnv.
 type Config struct {
@@ -252,16 +262,22 @@ func (c Config) sendResend(m Message) error {
 		}
 		request.Header.Set("Idempotency-Key", m.IdempotencyKey)
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
-	response, err := client.Do(request)
+	response, err := resendHTTPClient.Do(request)
 	if err != nil {
 		return fmt.Errorf("mailer: resend send to %s: %w", m.To, err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		snippet, _ := io.ReadAll(io.LimitReader(response.Body, 300))
+		if response.StatusCode == http.StatusConflict && strings.Contains(string(snippet), "invalid_idempotent_request") {
+			return fmt.Errorf("%w: resend returned %d for %s: %s", ErrRejected, response.StatusCode, m.To, strings.TrimSpace(string(snippet)))
+		}
+		if response.StatusCode >= 400 && response.StatusCode < 500 && response.StatusCode != 408 && response.StatusCode != 409 && response.StatusCode != 425 && response.StatusCode != 429 {
+			return fmt.Errorf("%w: resend returned %d for %s: %s", ErrRejected, response.StatusCode, m.To, strings.TrimSpace(string(snippet)))
+		}
 		return fmt.Errorf("mailer: resend returned %d for %s: %s", response.StatusCode, m.To, strings.TrimSpace(string(snippet)))
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 	return nil
 }
 
@@ -281,7 +297,7 @@ func (c Config) buildMessage(to, subject, text, html, replyTo string) []byte {
 	var b strings.Builder
 	b.WriteString("From: " + c.From + "\r\n")
 	b.WriteString("To: " + to + "\r\n")
-	b.WriteString("Subject: " + subject + "\r\n")
+	b.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n")
 	if replyTo != "" {
 		b.WriteString("Reply-To: " + replyTo + "\r\n")
 	}
@@ -289,8 +305,9 @@ func (c Config) buildMessage(to, subject, text, html, replyTo string) []byte {
 
 	if html == "" {
 		b.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
+		b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n")
 		b.WriteString("\r\n")
-		b.WriteString(text)
+		writeQuotedPrintable(&b, text)
 		return []byte(b.String())
 	}
 
@@ -299,16 +316,25 @@ func (c Config) buildMessage(to, subject, text, html, replyTo string) []byte {
 	b.WriteString("\r\n")
 	b.WriteString("--" + boundary + "\r\n")
 	b.WriteString("Content-Type: text/plain; charset=utf-8\r\n")
+	b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n")
 	b.WriteString("\r\n")
-	b.WriteString(text)
+	writeQuotedPrintable(&b, text)
 	b.WriteString("\r\n")
 	b.WriteString("--" + boundary + "\r\n")
 	b.WriteString("Content-Type: text/html; charset=utf-8\r\n")
+	b.WriteString("Content-Transfer-Encoding: quoted-printable\r\n")
 	b.WriteString("\r\n")
-	b.WriteString(html)
+	writeQuotedPrintable(&b, html)
 	b.WriteString("\r\n")
 	b.WriteString("--" + boundary + "--\r\n")
 	return []byte(b.String())
+}
+
+func writeQuotedPrintable(b *strings.Builder, body string) {
+	w := quotedprintable.NewWriter(b)
+	// strings.Builder.Write never fails, so neither operation can fail here.
+	_, _ = w.Write([]byte(body))
+	_ = w.Close()
 }
 
 // randomBoundary returns a random hex string usable as a MIME multipart

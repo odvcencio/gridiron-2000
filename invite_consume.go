@@ -1,12 +1,15 @@
 package main
 
 import (
+	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"gridiron-2000/internal/league"
 	"m31labs.dev/gosx"
 	"m31labs.dev/gosx/auth"
+	"m31labs.dev/gosx/ratelimit"
 	"m31labs.dev/gosx/route"
 	"m31labs.dev/gosx/session"
 )
@@ -52,8 +55,24 @@ func inviteConsumeGetHandler(store inviteLinkStore) route.PageHandler {
 	}
 }
 
+func inviteConsumeClientKey(r *http.Request) string {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+	if addr := strings.TrimSpace(r.RemoteAddr); addr != "" {
+		return addr
+	}
+	return "unknown"
+}
+
 func inviteConsumePostHandler(manager *auth.Manager, membership googleMembership, store inviteLinkStore) http.Handler {
+	limiter := ratelimit.NewKeyed(4096, league.Default().Now)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !limiter.Allow(inviteConsumeClientKey(r), 20, time.Minute) {
+			http.Error(w, "Too many invite attempts. Wait a minute and try again.", http.StatusTooManyRequests)
+			return
+		}
 		token := r.PathValue("token")
 		link, found, err := store.LookupInviteLinkByToken(token)
 		if err != nil || !found {
@@ -82,6 +101,9 @@ func inviteConsumePostHandler(manager *auth.Manager, membership googleMembership
 // (design section 6.4), and consume is POST-only so the token cannot be
 // replayed by a GET (link prefetch, a mail scanner, browser history).
 func inviteConsumeConfirmNode(ctx *route.RouteContext, link league.InviteLink) gosx.Node {
+	if store := session.Current(ctx.Request); store != nil && !session.HasState(ctx.Request) {
+		store.Set("invite_csrf", "1")
+	}
 	csrf := session.Token(ctx.Request)
 	leagueName := league.Default().Config().Name
 	return gosx.El("main", gosx.Attrs(gosx.Attr("class", "page"), gosx.Attr("id", "main-content")),

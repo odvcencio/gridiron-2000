@@ -290,6 +290,10 @@ func keyPickemRemind(season string, week int, email string) string {
 	return fmt.Sprintf("pickem-remind:%s-w%d:%s", season, week, normalizeEmail(email))
 }
 
+func keyPickemRemindStage(season string, week int, stage, email string) string {
+	return fmt.Sprintf("pickem-remind:%s-w%d:%s:%s", season, week, stage, normalizeEmail(email))
+}
+
 func keyPickemResults(season string, week int, email string) string {
 	return fmt.Sprintf("pickem-results:%s-w%d:%s", season, week, normalizeEmail(email))
 }
@@ -373,44 +377,27 @@ func (s *Service) notifyEnabled(state PersistedState, email, category string) bo
 // renderedNotification is one fully composed email, ready for the ledger
 // and the queue.
 type renderedNotification struct {
-	Key      string
-	Category string
-	To       string
-	Subject  string
-	Text     string
-	HTML     string
+	Key       string
+	Category  string
+	To        string
+	Subject   string
+	Text      string
+	HTML      string
+	ExpiresAt time.Time
 }
 
-// enqueueRendered hands rn to the notify queue. Callers must already have
-// committed rn.Key with Store.FirstSend before calling this — enqueueRendered
-// only delivers (spec section 6.3's build-then-FirstSend-then-Enqueue
-// order lives in recordAndSend, below).
-func (s *Service) enqueueRendered(rn renderedNotification) notify.EnqueueResult {
-	s.poolMu.Lock()
-	queue := s.notifyQueue
-	s.poolMu.Unlock()
-	if queue == nil {
-		return ""
-	}
-	return queue.Enqueue(notify.Message{
-		Key: rn.Key, Category: rn.Category, To: rn.To,
-		Subject: rn.Subject, Text: rn.Text, HTML: rn.HTML,
-	})
-}
-
-// recordAndSend is the at-most-once send path every hook and derivation
-// uses (spec section 6.3): check the recipient's preference, commit key to
-// the ledger, and only when the key was new, build and enqueue. build runs
-// lazily so an already-sent recipient never pays rendering cost on a later
-// tick.
+// recordAndSend checks preferences, dispatches push independently, and
+// atomically records each email and its deduplication key in the outbox.
 func (s *Service) recordAndSend(state PersistedState, email, category, key string, now time.Time, build func() renderedNotification) NotificationReceipt {
 	receipt := NotificationReceipt{Requested: 1}
 	queue, enabled := s.notificationTransport()
-	if queue == nil {
+	_, _, pushEnabled := s.pushConfigured()
+	hasPush := pushEnabled && len(state.PushSubscriptions[normalizeEmail(email)]) > 0
+	if queue == nil && !hasPush {
 		receipt.TransportNotWired = true
 		return receipt
 	}
-	if !enabled {
+	if !enabled && !hasPush {
 		receipt.TransportDisabled = true
 		return receipt
 	}
@@ -418,27 +405,54 @@ func (s *Service) recordAndSend(state PersistedState, email, category, key strin
 		receipt.PreferenceSuppressed = 1
 		return receipt
 	}
-	sent, err := s.store.FirstSend(key, now)
+	var rendered renderedNotification
+	built := false
+	render := func() renderedNotification {
+		if !built {
+			rendered = build()
+			built = true
+		}
+		return rendered
+	}
+	if hasPush {
+		pushFirst, err := s.store.FirstSend(key+":push", now)
+		if err != nil {
+			log.Printf("notify: push ledger write failed: key=%s err=%v", key, err)
+			receipt.LedgerFailures++
+		} else if pushFirst {
+			s.pushNotify(email, render(), pushURLForNotification(category, key))
+			receipt.Pushed = 1
+		}
+	}
+	if queue == nil || !enabled {
+		return receipt
+	}
+	mail := render()
+	message := notify.Message{Key: key, Category: category, To: mail.To, Subject: mail.Subject, Text: mail.Text, HTML: mail.HTML, Durable: true,
+		Urgent: category == categoryDraftLive || category == categoryLineups || strings.HasPrefix(key, "tradeoffer:")}
+	expires := mail.ExpiresAt
+	if expires.IsZero() {
+		expires = s.notificationExpiry(category, key, state, now)
+	}
+	// The provider's idempotency window is finite. Stop before it expires so
+	// an ambiguous response cannot become a duplicate after a long outage.
+	if cap := now.Add(23 * time.Hour); expires.After(cap) {
+		expires = cap
+	}
+	sent, err := s.store.recordNotification(message, now, expires)
 	if err != nil {
 		log.Printf("notify: ledger write failed: key=%s err=%v", key, err)
-		receipt.LedgerFailures = 1
+		receipt.LedgerFailures++
 		return receipt
 	}
 	if !sent {
 		receipt.AlreadyRecorded = 1
 		return receipt
 	}
-	rendered := build()
-	if result := s.enqueueRendered(rendered); result == notify.EnqueueQueued {
-		receipt.Queued = 1
-		// Browser push rides beside the email: same category gate, same
-		// idempotency key (push.go). A member with no devices costs nothing.
-		s.pushNotify(email, rendered, pushURLForCategory(category))
-	} else if result == notify.EnqueueDropped {
-		receipt.QueueDrops = 1
-	} else {
-		receipt.TransportNotWired = true
-	}
+	// A full worker buffer only defers the persisted message; the outbox
+	// replay loop will enqueue it when capacity returns.
+	queue.Enqueue(message)
+	receipt.Queued = 1
 	return receipt
 }
 
@@ -1133,9 +1147,8 @@ func (s *Service) buildDraftComplete(state PersistedState, member Member, hash s
 
 // pickemDueGames returns games (already narrowed to the current pick'em
 // week) that the recipient has not picked and that kick off within the
-// next 24 hours — the reminder's whole subject: "you have N unpicked games
-// kicking off within 24 hours." A game already locked (kickoff at or
-// before now) is never due; there is nothing left to remind about.
+// next 24 hours. A game already locked (kickoff at or before now) is never
+// due; there is nothing left to remind about.
 func pickemDueGames(games []GameInfo, picks map[string]string, now time.Time) []GameInfo {
 	horizon := now.Add(24 * time.Hour)
 	due := make([]GameInfo, 0, len(games))
@@ -1148,6 +1161,98 @@ func pickemDueGames(games []GameInfo, picks map[string]string, now time.Time) []
 		}
 		due = append(due, game)
 	}
+	return due
+}
+
+// isPickemEarlySlateGame reports whether game kicks off on a pre-Sunday NFL
+// game day (Wednesday through Saturday in league local time, e.g. Thursday
+// Night Football or holiday/late-season Friday/Saturday openers). Sunday and
+// Monday games belong to the main weekend slate reminded on Saturday evening.
+func isPickemEarlySlateGame(game GameInfo, location *time.Location) bool {
+	if game.Kickoff.IsZero() {
+		return false
+	}
+	if location == nil {
+		location = time.UTC
+	}
+	switch game.Kickoff.In(location).Weekday() {
+	case time.Wednesday, time.Thursday, time.Friday, time.Saturday:
+		return true
+	default:
+		return false
+	}
+}
+
+func pickemUnpickedUpcomingCount(games []GameInfo, picks map[string]string, now time.Time) int {
+	count := 0
+	for _, game := range games {
+		if game.Kickoff.After(now) && picks[game.ID] == "" {
+			count++
+		}
+	}
+	return count
+}
+
+// pickemEarlyDueGames returns unpicked pre-Sunday games (typically Thursday
+// Night Football) kicking off within 24 hours.
+func pickemEarlyDueGames(games []GameInfo, picks map[string]string, now time.Time, location *time.Location) []GameInfo {
+	horizon := now.Add(24 * time.Hour)
+	due := make([]GameInfo, 0, len(games))
+	for _, game := range games {
+		if !isPickemEarlySlateGame(game, location) {
+			continue
+		}
+		if !game.Kickoff.After(now) || game.Kickoff.After(horizon) {
+			continue
+		}
+		if picks[game.ID] != "" {
+			continue
+		}
+		due = append(due, game)
+	}
+	sortGamesByKickoff(due)
+	return due
+}
+
+// pickemSaturdayEveningDueGames returns unpicked Sunday/Monday games once the
+// Saturday evening reminder window opens (6:00 PM league local time on the
+// Saturday before Sunday kickoff, or 24 hours before kickoff when only
+// Monday/Tuesday games remain).
+func pickemSaturdayEveningDueGames(games []GameInfo, picks map[string]string, now time.Time, location *time.Location) []GameInfo {
+	if location == nil {
+		location = time.UTC
+	}
+	var earliestWeekend time.Time
+	due := make([]GameInfo, 0, len(games))
+	for _, game := range games {
+		if isPickemEarlySlateGame(game, location) || !game.Kickoff.After(now) {
+			continue
+		}
+		if earliestWeekend.IsZero() || game.Kickoff.Before(earliestWeekend) {
+			earliestWeekend = game.Kickoff
+		}
+		if picks[game.ID] == "" {
+			due = append(due, game)
+		}
+	}
+	if len(due) == 0 || earliestWeekend.IsZero() {
+		return nil
+	}
+	localEarliest := earliestWeekend.In(location)
+	var windowStart time.Time
+	if localEarliest.Weekday() == time.Sunday {
+		sat := localEarliest.AddDate(0, 0, -1)
+		windowStart = time.Date(sat.Year(), sat.Month(), sat.Day(), 18, 0, 0, 0, location)
+		if latest := earliestWeekend.Add(-2 * time.Hour); windowStart.After(latest) {
+			windowStart = latest
+		}
+	} else {
+		windowStart = earliestWeekend.Add(-24 * time.Hour)
+	}
+	if now.Before(windowStart) {
+		return nil
+	}
+	sortGamesByKickoff(due)
 	return due
 }
 
@@ -1172,49 +1277,73 @@ func (s *Service) pickemReminderEligible(state PersistedState, email string) boo
 	return false
 }
 
-// evalPickemReminders evaluates N8 on every notifier tick: for the current
-// pick'em week, an eligible member (pickemReminderEligible) with at least
-// one unpicked game kicking off within 24 hours (pickemDueGames) is due.
-// One send per member per week — keyPickemRemind's shape already carries
-// season and week, so a second due game later the same week never re-sends
-// (FirstSend's at-most-once ledger). The window is self-closing: once
-// every game in the week has kicked off, pickemDueGames returns empty and
-// evaluation quietly stops mattering for that week — no recordOnly needed,
-// unlike N2/N3/N18's fixed windows.
+// evalPickemReminders evaluates N8 on every notifier tick across two weekly
+// checkpoints in league local time:
+//  1. Pre-Thursday / early-slate (keyPickemRemind): fires within 24h of any
+//     unpicked pre-Sunday opener (typically Thursday Night Football).
+//  2. Saturday evening / weekend-slate (keyPickemRemindStage(..., "sat", ...)):
+//     fires starting Saturday 6:00 PM league time when Sunday/Monday games
+//     remain unpicked.
+//
+// Each checkpoint is at-most-once per member per week and self-closes once
+// those games kick off.
 func (s *Service) evalPickemReminders(state PersistedState, now time.Time) {
-	games := s.schedule()
+	games := s.pickemSchedule()
 	week := s.pickemWeek(games, now)
 	weekGames := gamesInWeek(games, week)
 	if len(weekGames) == 0 {
 		return
 	}
+	location := s.LeagueLocation()
 	season := strconv.Itoa(s.cfg.Season)
-	for email, member := range state.Members {
-		if !s.pickemReminderEligible(state, email) {
+	for _, recipient := range notificationMemberEntries(state) {
+		if !s.pickemReminderEligible(state, recipient.email) {
 			continue
 		}
-		due := pickemDueGames(weekGames, state.Pickems[normalizeEmail(email)], now)
-		if len(due) == 0 {
-			continue
+		picks := state.Pickems[recipient.email]
+		if earlyDue := pickemEarlyDueGames(weekGames, picks, now, location); len(earlyDue) > 0 {
+			totalRemaining := pickemUnpickedUpcomingCount(weekGames, picks, now)
+			key := keyPickemRemind(season, week, recipient.email)
+			s.recordAndSend(state, recipient.email, categoryPickem, key, now, func() renderedNotification {
+				return s.buildPickemReminderForStage(recipient.member, week, "early", key, earlyDue, totalRemaining)
+			})
 		}
-		key := keyPickemRemind(season, week, email)
-		s.recordAndSend(state, email, categoryPickem, key, now, func() renderedNotification {
-			return s.buildPickemReminder(member, week, due)
-		})
+		if weekendDue := pickemSaturdayEveningDueGames(weekGames, picks, now, location); len(weekendDue) > 0 {
+			totalRemaining := pickemUnpickedUpcomingCount(weekGames, picks, now)
+			key := keyPickemRemindStage(season, week, "sat", recipient.email)
+			s.recordAndSend(state, recipient.email, categoryPickem, key, now, func() renderedNotification {
+				return s.buildPickemReminderForStage(recipient.member, week, "sat", key, weekendDue, totalRemaining)
+			})
+		}
 	}
 }
 
 func (s *Service) buildPickemReminder(member Member, week int, due []GameInfo) renderedNotification {
-	location := s.draftTZ
-	if location == nil {
-		location, _ = time.LoadLocation(DefaultDraftTZ)
-	}
+	key := keyPickemRemind(strconv.Itoa(s.cfg.Season), week, member.Email)
+	return s.buildPickemReminderForStage(member, week, "early", key, due, len(due))
+}
+
+func (s *Service) buildPickemReminderForStage(member Member, week int, stage, key string, due []GameInfo, totalRemaining int) renderedNotification {
+	location := s.LeagueLocation()
 	n := len(due)
-	plural, verb := "s", "are"
+	plural, verb, kickVerb := "s", "are", "kick off"
 	if n == 1 {
-		plural, verb = "", "is"
+		plural, verb, kickVerb = "", "is", "kicks off"
 	}
-	subject := fmt.Sprintf("PICK'EM: %d game%s kick off within 24 hours", n, plural)
+	subject := fmt.Sprintf("PICK'EM: %d game%s %s within 24 hours", n, plural, kickVerb)
+	title := "THE CLOCK IS RUNNING OUT."
+	lede := fmt.Sprintf("%d game%s on your week-%d slate %s within 24 hours and %s still unpicked.",
+		n, plural, week, kickVerb, verb)
+	if stage == "early" && totalRemaining > n {
+		lede = fmt.Sprintf("%d early game%s on your week-%d slate %s within 24 hours (%d total games still unpicked this week).",
+			n, plural, week, kickVerb, totalRemaining)
+	}
+	if stage == "sat" {
+		subject = fmt.Sprintf("PICK'EM: %d game%s left for Sunday — Week %d", n, plural, week)
+		title = "LOCK IN YOUR SUNDAY SLATE."
+		lede = fmt.Sprintf("You still have %d unpicked game%s left on your week-%d slate before Sunday kickoff.",
+			n, plural, week)
+	}
 	shell := s.shellFor(categoryPickem, fmt.Sprintf("WEEK %d // PICK'EM", week))
 
 	rows := make([][]string, 0, n)
@@ -1223,17 +1352,17 @@ func (s *Service) buildPickemReminder(member Member, week int, due []GameInfo) r
 	}
 	blocks := []emailkit.Block{
 		emailkit.Headline{
-			Title: "THE CLOCK IS RUNNING OUT.",
-			Lede: fmt.Sprintf("%d game%s on your week-%d slate kick off within 24 hours and %s still unpicked.",
-				n, plural, week, verb),
+			Title: title,
+			Lede:  lede,
 		},
 		emailkit.StatTable{Title: "UNPICKED", Header: []string{"MATCHUP", "KICKOFF"}, Rows: rows},
-		emailkit.CTA{Label: "MAKE YOUR PICKS →", URL: s.leaguePathURL("pickem")},
+		emailkit.CTA{Label: "MAKE YOUR PICKS →", URL: s.notificationWeekURL("pickem", week)},
 	}
 	text, html := emailkit.Render(shell, blocks)
+	expires, _ := firstKickoff(due, week)
 	return renderedNotification{
-		Key: keyPickemRemind(strconv.Itoa(s.cfg.Season), week, member.Email), Category: categoryPickem,
-		To: member.Email, Subject: subject, Text: text, HTML: html,
+		Key: key, Category: categoryPickem,
+		To: member.Email, Subject: subject, Text: text, HTML: html, ExpiresAt: expires,
 	}
 }
 
@@ -1511,10 +1640,7 @@ func (s *Service) evalSeasonKickoff(state PersistedState, now time.Time) {
 }
 
 func (s *Service) buildSeasonKickoff(member Member, start time.Time) renderedNotification {
-	location := s.draftTZ
-	if location == nil {
-		location, _ = time.LoadLocation(DefaultDraftTZ)
-	}
+	location := s.LeagueLocation()
 	subject := "SEASON KICKOFF — the league is about to open"
 	shell := s.shellFor(categoryLeagueNews, "LEAGUE NEWS // SEASON KICKOFF")
 	blocks := []emailkit.Block{
@@ -1524,7 +1650,7 @@ func (s *Service) buildSeasonKickoff(member Member, start time.Time) renderedNot
 	text, html := emailkit.Render(shell, blocks)
 	return renderedNotification{
 		Key: keyKickoff(strconv.Itoa(s.cfg.Season), member.Email), Category: categoryLeagueNews,
-		To: member.Email, Subject: subject, Text: text, HTML: html,
+		To: member.Email, Subject: subject, Text: text, HTML: html, ExpiresAt: start,
 	}
 }
 
@@ -1914,10 +2040,7 @@ func (s *Service) buildWaiverResult(state PersistedState, result WaiverResult, m
 		rows = append(rows, emailkit.PanelRow{Label: "REASON", Value: result.Reason})
 	}
 
-	location := s.draftTZ
-	if location == nil {
-		location, _ = time.LoadLocation(DefaultDraftTZ)
-	}
+	location := s.LeagueLocation()
 	shell := s.shellFor(categoryTransactions, fmt.Sprintf("WAIVERS // RUN %s", processedAt.In(location).Format("Jan 2")))
 	blocks := []emailkit.Block{
 		emailkit.Headline{Title: title, Lede: lede},
@@ -1954,6 +2077,35 @@ func firstKickoff(games []GameInfo, week int) (time.Time, bool) {
 	return first, found
 }
 
+// nextGameDayKickoff finds the first kickoff on the next league-local game
+// day whose first game has not started. Later games that day share a single
+// reminder, avoiding repeated warnings for each Sunday kickoff slot.
+func nextGameDayKickoff(games []GameInfo, week int, now time.Time, location *time.Location) (time.Time, bool) {
+	if location == nil {
+		location = time.UTC
+	}
+	days := map[string]time.Time{}
+	for _, game := range games {
+		if game.Week != week || game.Kickoff.IsZero() {
+			continue
+		}
+		day := game.Kickoff.In(location).Format("2006-01-02")
+		if prior, ok := days[day]; !ok || game.Kickoff.Before(prior) {
+			days[day] = game.Kickoff
+		}
+	}
+	var next time.Time
+	for _, kickoff := range days {
+		if !now.Before(kickoff) {
+			continue
+		}
+		if next.IsZero() || kickoff.Before(next) {
+			next = kickoff
+		}
+	}
+	return next, !next.IsZero()
+}
+
 // lineupProblem is one N18 StatTable row (roster-ops spec section 9, N18
 // block 2): a warning slot paired with the best unlocked bench player who
 // fits it, by projection.
@@ -1971,6 +2123,9 @@ type lineupProblem struct {
 func lineupProblems(lineup EffectiveLineup, games []GameInfo, now time.Time) []lineupProblem {
 	var out []lineupProblem
 	for _, a := range lineup.Slots {
+		if a.Locked {
+			continue
+		}
 		issue, warns := slotWarningLabel(a)
 		if !warns {
 			continue
@@ -1995,19 +2150,77 @@ func lineupProblems(lineup EffectiveLineup, games []GameInfo, now time.Time) []l
 	return out
 }
 
-// evalLineupWarnings evaluates N18 on every notifier tick (roster-ops spec
-// section 9): due window [firstKickoff(week)-24h, firstKickoff(week)] for
-// the current NFL week (pickemWeek). Before the window, nothing happens —
-// the next tick re-checks. Inside the window, a seated team's effective
-// lineup with at least one warning slot sends; a clean lineup neither sends
-// nor records, so a lineup that turns bad later in the same window still
-// fires. Past the window every seated team's key is recorded without a
-// send — a stale warning is worse than none (the N2/N3 rule, spec
-// section 3).
+// nextProblemPlayerLock is a real lock on an affected starter. An empty
+// slot has no player-specific deadline until the manager chooses a player.
+func nextProblemPlayerLock(lineup EffectiveLineup, games []GameInfo, now time.Time) (time.Time, bool) {
+	var next time.Time
+	for _, slot := range lineup.Slots {
+		_, warns := slotWarningLabel(slot)
+		if !warns || slot.Locked || !slot.HasPlayer {
+			continue
+		}
+		kickoff, ok := playerLockAt(games, lineup.Week, slot.Player.NFLTeam)
+		if !ok || !now.Before(kickoff) {
+			continue
+		}
+		if next.IsZero() || kickoff.Before(next) {
+			next = kickoff
+		}
+	}
+	return next, !next.IsZero()
+}
+
+// teamHasOpenFantasyWeek reports whether teamID has an active, unclosed
+// fantasy matchup in week. Before a schedule exists (state.Schedule == nil),
+// drafted rosters remain eligible. Once a schedule exists, closed weeks,
+// fantasy bye weeks, and post-season NFL weeks with no active playoff matchup
+// for teamID do not emit lineup warnings.
+func teamHasOpenFantasyWeek(state PersistedState, teamID string, week int) bool {
+	if state.Schedule == nil {
+		return true
+	}
+	for _, scheduled := range state.Schedule.Weeks {
+		if scheduled.Week != week {
+			continue
+		}
+		if scheduleWeekIsFinal(scheduled) {
+			return false
+		}
+		return scheduled.ByeTeamID != teamID
+	}
+	if state.Playoffs != nil {
+		roundLen := state.Playoffs.Config.RoundLengthWeeks
+		if roundLen < 1 {
+			roundLen = 1
+		}
+		for _, matchup := range state.Playoffs.Matchups {
+			if matchup.Final || week < matchup.Week || week >= matchup.Week+roundLen {
+				continue
+			}
+			if (matchup.HomeTeamID == teamID && matchup.AwayTeamID != "") ||
+				(matchup.AwayTeamID == teamID && matchup.HomeTeamID != "") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// evalLineupWarnings checks the 24 hours before each upcoming game day in
+// the current week. A team with actionable problem slots gets at most one
+// warning per day; a clean lineup remains eligible if it changes later.
+// Teams without a drafted roster, unavailable/unresolved player pools, closed
+// fantasy weeks, and fantasy bye weeks never emit false "all slots EMPTY"
+// warnings.
 func (s *Service) evalLineupWarnings(state PersistedState, now time.Time) {
+	pool := s.pool()
+	if playerPoolIsUnavailable(pool) {
+		return
+	}
 	games := s.schedule()
 	week := s.pickemWeek(games, now)
-	first, ok := firstKickoff(games, week)
+	location := s.LeagueLocation()
+	first, ok := nextGameDayKickoff(games, week, now, location)
 	if !ok {
 		return
 	}
@@ -2015,36 +2228,47 @@ func (s *Service) evalLineupWarnings(state PersistedState, now time.Time) {
 	if now.Before(start) {
 		return
 	}
-	past := now.After(first)
 	season := strconv.Itoa(s.cfg.Season)
 	preset := CurrentRoster()
-	for email, member := range state.Members {
-		key := keyLineupWarning(season, week, email)
-		if past {
-			s.recordOnly(key, now)
+	rosters := currentRosters(state)
+	dayStamp := first.In(location).Format("2006-01-02")
+	for _, recipient := range notificationMemberEntries(state) {
+		member := recipient.member
+		if member.TeamID == "" {
 			continue
 		}
+		ownedIDs := rosters[member.TeamID]
+		if len(ownedIDs) == 0 {
+			continue
+		}
+		if !teamHasOpenFantasyWeek(state, member.TeamID, week) {
+			continue
+		}
+		key := fmt.Sprintf("lineupwarn:%s-w%d:%s:%s", season, week, dayStamp, recipient.email)
 		// Resolved against the passed-in now, not s.clock(): notifierTick
 		// already threads its own instant through here, and tests drive
 		// this function directly with a fake clock (spec section 6.4).
 		roster, _ := s.rosterForTeam(state, member.TeamID)
+		if len(roster) == 0 || (len(ownedIDs) >= preset.Starters() && len(roster) < preset.Starters()) {
+			log.Printf("notify: skipping lineup warning for %s: resolved %d of %d rostered players", member.TeamID, len(roster), len(ownedIDs))
+			continue
+		}
 		general, _, _ := splitRosterZones(state, member.TeamID, roster)
 		lineup := effectiveLineupWithState(preset, general, state, member.TeamID, week, games, now)
 		problems := lineupProblems(lineup, games, now)
 		if len(problems) == 0 {
 			continue
 		}
-		s.recordAndSend(state, email, categoryLineups, key, now, func() renderedNotification {
-			return s.buildLineupWarning(member, lineup, problems, week, first)
+		s.recordAndSend(state, recipient.email, categoryLineups, key, now, func() renderedNotification {
+			rendered := s.buildLineupWarning(member, lineup, problems, week, first)
+			rendered.Key = key
+			return rendered
 		})
 	}
 }
 
 func (s *Service) buildLineupWarning(member Member, lineup EffectiveLineup, problems []lineupProblem, week int, firstKickoffAt time.Time) renderedNotification {
-	location := s.draftTZ
-	if location == nil {
-		location, _ = time.LoadLocation(DefaultDraftTZ)
-	}
+	location := s.LeagueLocation()
 	n := len(problems)
 	plural := "s"
 	if n == 1 {
@@ -2052,32 +2276,33 @@ func (s *Service) buildLineupWarning(member Member, lineup EffectiveLineup, prob
 	}
 	subject := fmt.Sprintf("LINEUP ALERT: %d problem starter%s before kickoff", n, plural)
 	shell := s.shellFor(categoryLineups, fmt.Sprintf("WEEK %d // LINEUP CHECK", week))
-	rows := make([][]string, 0, len(problems))
+	rows := make([]emailkit.PanelRow, 0, len(problems))
 	for _, p := range problems {
-		replacement := p.Replacement
-		if replacement == "" {
-			replacement = "—"
+		value := p.Issue
+		if p.PlayerLabel != "EMPTY" {
+			value = p.PlayerLabel + " · " + p.Issue
 		}
-		rows = append(rows, []string{p.SlotID, p.PlayerLabel, p.Issue, replacement})
+		if p.Replacement != "" {
+			value += " · Replacement: " + p.Replacement
+		} else {
+			value += " · No eligible bench replacement"
+		}
+		rows = append(rows, emailkit.PanelRow{Label: p.SlotID, Value: value})
 	}
 	blocks := []emailkit.Block{
 		emailkit.Headline{
 			Title: "YOUR LINEUP HAS HOLES.",
-			Lede: fmt.Sprintf("First kickoff %s. %d problem starter%s before your lineup locks.",
+			Lede: fmt.Sprintf("Next game day starts %s. Your lineup has %d problem starter%s.",
 				firstKickoffAt.In(location).Format("Mon 3:04 PM MST"), n, plural),
 		},
-		emailkit.StatTable{
-			Title:  "PROBLEM SLOTS",
-			Header: []string{"SLOT", "PLAYER", "ISSUE", "BEST REPLACEMENT"},
-			Rows:   rows,
-		},
+		emailkit.Panel{Rows: rows},
 		emailkit.CTA{Label: "FIX IT NOW →", URL: s.leaguePathURL("team")},
-		emailkit.Note{Text: "One tap on SET BEST LINEUP fills every open slot with your best projected player."},
+		emailkit.Note{Text: "SET BEST LINEUP selects eligible players by projection for unlocked slots. Some slots may remain empty if your roster has no eligible player."},
 	}
 	text, html := emailkit.Render(shell, blocks)
 	return renderedNotification{
 		Key: keyLineupWarning(strconv.Itoa(s.cfg.Season), week, member.Email), Category: categoryLineups,
-		To: member.Email, Subject: subject, Text: text, HTML: html,
+		To: member.Email, Subject: subject, Text: text, HTML: html, ExpiresAt: firstKickoffAt,
 	}
 }
 
@@ -2101,21 +2326,19 @@ func (s *Service) notifyHealedIRWarning(state PersistedState, teamID string, pla
 	if !s.notifyReady() {
 		return
 	}
-	member := memberForTeam(state.Members, teamID)
-	if member.Email == "" {
-		return
+	for _, member := range teamMembers(state.Members, teamID) {
+		if member.Email == "" {
+			continue
+		}
+		key := keyHealedIRWarning(strconv.Itoa(s.cfg.Season), week, player.ID, member.Email)
+		s.recordAndSend(state, member.Email, categoryLineups, key, now, func() renderedNotification {
+			return s.buildHealedIRWarning(member, player, week, kickoff)
+		})
 	}
-	key := keyHealedIRWarning(strconv.Itoa(s.cfg.Season), week, player.ID, member.Email)
-	s.recordAndSend(state, member.Email, categoryLineups, key, now, func() renderedNotification {
-		return s.buildHealedIRWarning(member, player, week, kickoff)
-	})
 }
 
 func (s *Service) buildHealedIRWarning(member Member, player Player, week int, kickoff time.Time) renderedNotification {
-	location := s.draftTZ
-	if location == nil {
-		location, _ = time.LoadLocation(DefaultDraftTZ)
-	}
+	location := s.LeagueLocation()
 	subject := fmt.Sprintf("IR DEADLINE: activate %s before kickoff", player.Name)
 	shell := s.shellFor(categoryLineups, fmt.Sprintf("WEEK %d // IR DEADLINE", week))
 	blocks := []emailkit.Block{
@@ -2130,7 +2353,7 @@ func (s *Service) buildHealedIRWarning(member Member, player Player, week int, k
 	text, html := emailkit.Render(shell, blocks)
 	return renderedNotification{
 		Key: keyHealedIRWarning(strconv.Itoa(s.cfg.Season), week, player.ID, member.Email), Category: categoryLineups,
-		To: member.Email, Subject: subject, Text: text, HTML: html,
+		To: member.Email, Subject: subject, Text: text, HTML: html, ExpiresAt: kickoff,
 	}
 }
 
@@ -2151,14 +2374,16 @@ const sentLogRetention = 180 * 24 * time.Hour
 // loop. Call it once from main.go, beside StartDraftClock. All decision
 // logic lives in notifierTick, which tests drive directly with a fake
 // clock — no goroutine, no sleeps, in the test suite (spec section 6.4).
-// Without a live, wired transport the loop never starts at all (spec
-// section 6.6): notifications stay off, and nothing is built or recorded.
+// Without an email or push transport the loop does not start.
 func (s *Service) StartNotifier(ctx context.Context) {
 	if !s.notifyReady() {
 		log.Printf("notify: no mail transport configured; notifications disabled")
 		return
 	}
 	go func() {
+		// Evaluate immediately after startup so a restart inside a reminder
+		// window does not add another full tick of delay.
+		loopguard.Tick(ctx, "notifier", 0, func() { s.notifierTick(s.clock()) })
 		ticker := time.NewTicker(notifierTickPeriod)
 		defer ticker.Stop()
 		for {
@@ -2218,10 +2443,8 @@ func (s *Service) dailyPrune(now time.Time) {
 	}
 }
 
-// notifyMailMap renders the admin console's mail-health card: whether
-// notifications are wired and enabled, the queue's current depth, the most
-// recent send failure, and how many ledger entries landed in the last 24
-// hours (spec section 6.6).
+// notifyMailMap reports persisted email outcomes. Provider acceptance does
+// not establish inbox delivery.
 func (s *Service) notifyMailMap(now time.Time) map[string]any {
 	s.poolMu.Lock()
 	queue := s.notifyQueue
@@ -2235,10 +2458,23 @@ func (s *Service) notifyMailMap(now time.Time) map[string]any {
 		queueDepth = queue.Depth()
 		lastError, lastErrorAt = queue.LastError()
 	}
-	sentToday := 0
-	for _, sentAt := range s.store.Snapshot().SentLog {
-		if now.Sub(sentAt) < 24*time.Hour {
-			sentToday++
+	acceptedToday, pending, retrying, failed, unknown, expired := 0, 0, 0, 0, 0, 0
+	for _, delivery := range s.store.Snapshot().NotificationOutbox {
+		switch delivery.State {
+		case "accepted":
+			if !delivery.UpdatedAt.After(now) && now.Sub(delivery.UpdatedAt) < 24*time.Hour {
+				acceptedToday++
+			}
+		case "pending", "sending":
+			pending++
+		case "retry":
+			retrying++
+		case "failed":
+			failed++
+		case "unknown":
+			unknown++
+		case "expired":
+			expired++
 		}
 	}
 	lastErrorAtStr := ""
@@ -2246,10 +2482,16 @@ func (s *Service) notifyMailMap(now time.Time) map[string]any {
 		lastErrorAtStr = lastErrorAt.UTC().Format(time.RFC3339)
 	}
 	return map[string]any{
-		"enabled":       enabled && queue != nil,
-		"queue_depth":   queueDepth,
-		"last_error":    lastError,
-		"last_error_at": lastErrorAtStr,
-		"sent_today":    sentToday,
+		"enabled":        enabled && queue != nil,
+		"queue_depth":    queueDepth,
+		"last_error":     lastError,
+		"last_error_at":  lastErrorAtStr,
+		"sent_today":     acceptedToday,
+		"accepted_today": acceptedToday,
+		"pending":        pending,
+		"retrying":       retrying,
+		"failed":         failed,
+		"unknown":        unknown,
+		"expired":        expired,
 	}
 }

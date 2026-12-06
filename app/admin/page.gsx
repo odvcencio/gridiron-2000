@@ -1125,22 +1125,23 @@ func Page() Node {
 							<h2 id="admin-announcements-heading">Notes</h2>
 						</div>
 					</div>
+						<p class="scoring-note">Email: {data.mail.pending} pending · {data.mail.retrying} retrying · {data.mail.accepted_today} accepted by the provider in the past 24 hours · {data.mail.failed} failed · {data.mail.unknown} unknown · {data.mail.expired} expired. Provider acceptance does not confirm inbox delivery.</p>
 					<form method="post" action={actionPath("announcement-post")} data-gosx-managed="true">
 						<input type="hidden" name="csrf_token" value={csrf.token}></input>
 						<input type="hidden" name={data.admin_return_target_field} value={data.admin_announcements_return_target}></input>
 						<label for="admin-announcement-body" class="visually-hidden">League announcement text</label>
 						<textarea id="admin-announcement-body" name="body" class="announcement-textarea" placeholder="Post a note to the whole league..." maxlength="500" rows="3" aria-describedby="admin-announcement-limit"></textarea>
 						<small id="admin-announcement-limit" class="scoring-note">Up to 500 characters.</small>
-						<If cond={data.mail_enabled}>
+							<If cond={data.notifications_enabled}>
 							<label class="announcement-email-toggle">
 								<input type="checkbox" name="also_email" value="true"></input>
-								Also queue an email to the league
+									Notify the league by available email and device push
 							</label>
 						</If>
-						<If cond={data.mail_enabled == false}>
+							<If cond={data.notifications_enabled == false}>
 							<label class="announcement-email-toggle">
 								<input type="checkbox" name="also_email" value="true" disabled="disabled"></input>
-								Also queue an email to the league — unavailable, delivery is off
+									Notify the league — unavailable, delivery is off
 							</label>
 						</If>
 						<button class="button button--primary" type="submit">Post announcement</button>
@@ -1156,7 +1157,7 @@ func Page() Node {
 					<div class="announcement-list">
 						<Each of={data.announcements} as="note">
 							<article class="announcement-item">
-								<TextBlock as="p" font="400 15px Plus Jakarta Sans" lineHeight={22} maxLines={3} overflow="ellipsis" text={note.body} />
+									<TextBlock as="p" font="400 15px Plus Jakarta Sans" lineHeight={22} text={note.body} />
 								<div class="announcement-item__meta">
 									<TextBlock as="small" class="mono" font="600 13px IBM Plex Mono" lineHeight={18} maxLines={1} overflow="ellipsis">
 										{note.posted_by}

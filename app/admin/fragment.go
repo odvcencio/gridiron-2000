@@ -5,10 +5,16 @@ import (
 	"encoding/hex"
 	"net/http"
 	"strings"
+	"sync"
 
 	"gridiron-2000/internal/league"
+	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/route"
 )
+
+var loadAdminPageProgram = sync.OnceValues(func() (*ir.Program, error) {
+	return route.LoadFileProgramHere("page.gsx")
+})
 
 type AdminAttentionReadoutProps struct {
 	// SeasonStateSentence (F1, J4 console gap-audit) is the console's
@@ -292,8 +298,39 @@ func setAdminAttentionPrivacyHeaders(writer http.ResponseWriter) {
 }
 
 func adminAttentionETag(html string) string {
-	digest := sha256.Sum256([]byte(html))
+	digest := sha256.Sum256([]byte(stripAdminDateTimeISO(html)))
 	return `"` + hex.EncodeToString(digest[:]) + `"`
+}
+
+// stripAdminDateTimeISO blanks second-resolution datetime="..." attributes
+// inside the ETag hash input so unchanged sub-minute polls hit 304 Not Modified
+// while visible minute-level GeneratedAt text or any seat/readout change still
+// rotates the ETag.
+func stripAdminDateTimeISO(html string) string {
+	const needle = `datetime="`
+	idx := strings.Index(html, needle)
+	if idx < 0 {
+		return html
+	}
+	var out strings.Builder
+	out.Grow(len(html))
+	rest := html
+	for {
+		idx = strings.Index(rest, needle)
+		if idx < 0 {
+			out.WriteString(rest)
+			break
+		}
+		out.WriteString(rest[:idx+len(needle)])
+		rest = rest[idx+len(needle):]
+		end := strings.IndexByte(rest, '"')
+		if end < 0 {
+			out.WriteString(rest)
+			break
+		}
+		rest = rest[end:]
+	}
+	return out.String()
 }
 
 func adminAttentionETagMatches(header, current string) bool {
@@ -307,7 +344,7 @@ func adminAttentionETagMatches(header, current string) bool {
 }
 
 func adminAttentionFragmentRender(props AdminAttentionReadoutProps) (string, error) {
-	program, err := route.LoadFileProgramHere("page.gsx")
+	program, err := loadAdminPageProgram()
 	if err != nil {
 		return "", err
 	}

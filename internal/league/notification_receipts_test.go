@@ -133,7 +133,7 @@ func TestNotificationReceiptDuplicateLedger(t *testing.T) {
 	assertReceiptNoPII(t, second, "duplicate@example.com")
 }
 
-func TestNotificationReceiptQueueFullDropKeepsLedger(t *testing.T) {
+func TestNotificationReceiptQueueFullRetainsDurableMessage(t *testing.T) {
 	now := time.Date(2026, 8, 23, 15, 0, 0, 0, time.UTC)
 	queue := notify.New(func(notify.Message) error { return nil }, func(string, ...any) {})
 	for i := 0; i < 10000; i++ {
@@ -151,14 +151,17 @@ func TestNotificationReceiptQueueFullDropKeepsLedger(t *testing.T) {
 
 	announcement := testReceiptAnnouncement("ann-dropped", now)
 	got := svc.notifyAnnouncement(announcement)
-	if got.Requested != 1 || got.QueueDrops != 1 || got.Queued != 0 {
-		t.Fatalf("queue-full receipt = %+v, want requested=1 dropped=1 queued=0", got)
+	if got.Requested != 1 || got.QueueDrops != 0 || got.Queued != 1 {
+		t.Fatalf("queue-full receipt = %+v, want requested=1 durably queued=1", got)
 	}
 	if queue.Depth() != depth {
 		t.Fatalf("queue depth changed after drop: got %d want %d", queue.Depth(), depth)
 	}
 	if _, ok := svc.store.Snapshot().SentLog[keyBroadcast(announcement.ID, "dropped@example.com")]; !ok {
 		t.Fatal("queue-full drop lost the durable at-most-once ledger entry")
+	}
+	if got := svc.store.Snapshot().NotificationOutbox[keyBroadcast(announcement.ID, "dropped@example.com")].State; got != "pending" {
+		t.Fatalf("queue-full outbox state = %q, want pending", got)
 	}
 	assertReceiptNoPII(t, got, "dropped@example.com")
 }

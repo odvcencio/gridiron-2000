@@ -168,7 +168,7 @@ func TestNotificationSettingsDataReportsDeliveryReadinessHonestly(t *testing.T) 
 	service.notifyQueue = &notify.Queue{}
 	service.notifyTransportEnabled = true
 	data = service.NotificationSettingsData(request)
-	if data["delivery_ready"] != true || data["delivery_message"] != "Email delivery is configured. Changes apply to future alerts; mail already queued may still arrive." {
+	if data["delivery_ready"] != true || data["delivery_message"] != "Email is configured; inbox delivery is not verified. Changes apply to future alerts; mail already queued may still arrive." {
 		t.Fatalf("ready delivery status = ready:%v message:%q", data["delivery_ready"], data["delivery_message"])
 	}
 }
@@ -269,5 +269,32 @@ func TestArrivalStripDismissalPersistsPerMember(t *testing.T) {
 	// The catalog's own category whitelist must never see the UI key.
 	if notificationPreferenceCategoryAllowed(arrivalStripDismissalKey) {
 		t.Error("arrivalStripDismissalKey passed the notification catalog whitelist; it must stay a chrome-only flag")
+	}
+}
+
+func TestPickemSettingsShowsEffectiveReminderActivation(t *testing.T) {
+	service := newTestService(t, false)
+	if _, _, err := service.store.AssignMember("manager@example.com", "Manager"); err != nil {
+		t.Fatal(err)
+	}
+	read := func() bool {
+		var data map[string]any
+		withPublicEntryRequest(t, service, "manager@example.com", func(r *http.Request) { data = service.NotificationSettingsData(r) })
+		for _, preference := range data["preferences"].([]NotificationPreference) {
+			if preference.Category == categoryPickem {
+				return preference.Enabled
+			}
+		}
+		t.Fatal("missing Pick'em category")
+		return false
+	}
+	if read() {
+		t.Fatal("untouched Pick'em reminders should display Off")
+	}
+	if err := service.store.SetNotifyPref("manager@example.com", categoryPickem, true); err != nil {
+		t.Fatal(err)
+	}
+	if !read() {
+		t.Fatal("explicit opt-in should display On")
 	}
 }

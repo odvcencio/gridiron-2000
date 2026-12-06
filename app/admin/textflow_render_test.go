@@ -97,7 +97,7 @@ func TestAdminTextflowInviteAndAnnouncementRowsSourceUsesTextBlock(t *testing.T)
 	for _, want := range []string{
 		`TextBlock as="b" class="mono" font="600 13px IBM Plex Mono" lineHeight={18} maxLines={2} overflow="ellipsis" text={invite.email}`,
 		`TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18} maxLines={2} overflow="ellipsis" text={invite.status_detail}`,
-		`TextBlock as="p" font="400 15px Plus Jakarta Sans" lineHeight={22} maxLines={3} overflow="ellipsis" text={note.body}`,
+		`TextBlock as="p" font="400 15px Plus Jakarta Sans" lineHeight={22} text={note.body}`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("admin page.gsx missing textflow conversion %q", want)

@@ -7,11 +7,17 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gridiron-2000/app/liveaccess"
 	"gridiron-2000/internal/league"
+	"m31labs.dev/gosx/ir"
 	"m31labs.dev/gosx/route"
 )
+
+var loadDraftPageProgram = sync.OnceValues(func() (*ir.Program, error) {
+	return route.LoadFileProgramHere("page.gsx")
+})
 
 const (
 	draftRoomRegion      = "room"
@@ -224,7 +230,7 @@ func draftFragmentHandler(
 			http.Error(writer, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
-		program, err := route.LoadFileProgramHere("page.gsx")
+		program, err := loadDraftPageProgram()
 		if err != nil {
 			http.Error(writer, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
@@ -842,7 +848,7 @@ func pickDetailFragmentHandler(allowed func(*http.Request) bool, load func(*http
 			writer.WriteHeader(http.StatusNotModified)
 			return
 		}
-		program, err := route.LoadFileProgramHere("page.gsx")
+		program, err := loadDraftPageProgram()
 		if err != nil {
 			http.Error(writer, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return

@@ -289,14 +289,14 @@ func playerMatchesQuery(player Player, query string) bool {
 // adds the owning team's name/abbreviation, which only the commissioner's
 // cross-team view needs — a manager's own receipts are already known to
 // be their own team's.
-func (s *Service) waiverReceiptRow(receipt WaiverReceipt, includeTeam, discloseWinningBid bool) map[string]any {
+func (s *Service) waiverReceiptRow(state PersistedState, receipt WaiverReceipt, includeTeam, discloseWinningBid bool) map[string]any {
 	dropLabel := ""
 	if len(receipt.Drops) > 0 {
 		dropLabel = fmt.Sprintf("%s (%s)", receipt.Drops[0].Name, receipt.Drops[0].Position)
 	}
 	winnerName, winnerAbbr := "", ""
 	if receipt.WinningTeamID != "" {
-		winner := s.teamByID(receipt.WinningTeamID)
+		winner := s.teamView(state, receipt.WinningTeamID)
 		winnerName, winnerAbbr = winner.Name, winner.Abbreviation
 	}
 	winningBid, hasWinningBid := 0, false
@@ -329,7 +329,7 @@ func (s *Service) waiverReceiptRow(receipt WaiverReceipt, includeTeam, discloseW
 		"resolved_at":       s.leagueTimeStamp(receipt.ResolvedAt),
 	}
 	if includeTeam {
-		team := s.teamByID(receipt.TeamID)
+		team := s.teamView(state, receipt.TeamID)
 		row["team_name"] = team.Name
 		row["team_abbr"] = team.Abbreviation
 	}
@@ -365,6 +365,10 @@ func playerRosterZoneCounts(state PersistedState, teamID string) (general, reser
 // before that, every row renders honestly with adds, claims, and drops
 // disabled rather than permit roster churn while the draft is still live.
 func (s *Service) PlayersData(r *http.Request) map[string]any {
+	return s.playersData(r, true)
+}
+
+func (s *Service) playersData(r *http.Request, includePoolRows bool) map[string]any {
 	state := s.store.Snapshot()
 	viewer := s.viewerForSnapshot(r, state)
 	teamID, _ := viewer["team_id"].(string)
@@ -373,18 +377,12 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 	pool := s.pool()
 	poolUnavailable := playerPoolIsUnavailable(pool)
 	canEdit := hasSeat && !poolUnavailable
-	scoringValues := s.currentScoringValues()
 	rosters := currentRosters(state)
 	owner := rosterOwner(rosters)
 	open := draftComplete(state)
 	now := s.clock()
 	games := s.schedule()
 	lineupWeek := lineupCurrentWeekAt(games, now)
-	// Resolved once for the same reason scoringValues is: matchupIndexFor
-	// scans the whole schedule, and this pool renders every player in the
-	// league.
-	matchup := s.matchupIndexFor(games, pickemWeekForSchedule(games, now, state.Schedule))
-	matchupLabel, hasMatchupLabel := s.MatchupSourceLabel()
 	faab := s.cfg.Waivers.Mode == "faab"
 
 	pos := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("pos")))
@@ -423,8 +421,6 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 	if sortMode != "rank" {
 		sortMode = "week"
 	}
-	scoredWeek, scoredLines, scoredComplete := s.poolScoredWeek(games, now)
-	scoredByKey := weekStatLinesByKey(scoredLines)
 
 	myRoster := rosters[teamID]
 	preset := CurrentRoster()
@@ -435,158 +431,206 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 	// injured player on IR correctly sees the spot it frees (instance B spec).
 	effectiveSize := effectiveRosterSize(state, teamID)
 	atCap := effectiveSize >= rosterCap
-	// drafted (wave 7, item 2) backs the ROSTERED owner chip's own "R3 ·
-	// P28" suffix (app/players/page.gsx) — resolved once here, not per
-	// row, matching scoringValues/matchup above.
-	drafted := draftedByPlayerID(state)
 
-	// Filter and rank the entire pool, then build display rows only for
-	// the page being returned.
-	type poolEntry struct {
-		index  int
-		points float64
-		scored bool
-	}
-	entries := make([]poolEntry, 0, len(pool.players))
-	for index, player := range pool.players {
-		if pos != "" && pos != "ALL" && player.Position != pos {
-			continue
-		}
-		if !playerMatchesQuery(player, query) || (availFree && owner[player.ID] != "") {
-			continue
-		}
-		if _, isWatched := watched[player.ID]; availWatch && !isWatched {
-			continue
-		}
-		entry := poolEntry{index: index}
-		if sortMode == "week" && scoredWeek > 0 {
-			if line, joined := scoredByKey[playerStatKey(player)]; joined {
-				entry.points, entry.scored = scorePlayerStats(line.Stats, scoringValues), true
-			}
-		}
-		entries = append(entries, entry)
-	}
-	// A posted result ranks above a missing result, even with negative
-	// points. Stable sorting keeps pool rank as the tiebreaker.
-	if sortMode == "week" {
-		sort.SliceStable(entries, func(i, j int) bool {
-			if entries[i].scored != entries[j].scored {
-				return entries[i].scored
-			}
-			return entries[i].points > entries[j].points
-		})
-	}
-	pagination := newPoolPagination(len(entries), r.URL.Query().Get("page"))
-	rows := make([]map[string]any, 0, pagination.End-pagination.Start)
-	for _, entry := range entries[pagination.Start:pagination.End] {
-		player := pool.players[entry.index]
-		ownerID := owner[player.ID]
-		rostered := ownerID != ""
-		_, isWatched := watched[player.ID]
-		row := playerMap(player, scoringValues, matchup, drafted)
-		row["rostered"] = rostered
-		row["watched"] = isWatched
-		row["watch_toggle_value"] = "1"
-		row["watch_glyph"] = "☆"
-		row["watch_label"] = "Watch"
-		if isWatched {
-			row["watch_toggle_value"] = "0"
-			row["watch_glyph"] = "★"
-			row["watch_label"] = "Stop watching"
-		}
+	var (
+		scoredWeek      int
+		scoredComplete  bool
+		matchupLabel    string
+		hasMatchupLabel bool
+		pagination      poolPagination
+		rows            []map[string]any
+		dropOptions     []map[string]any
+		trendingAdds    []TrendingMove
+		trendingDrops   []TrendingMove
+	)
 
-		status := waiverStatus{State: AvailabilityRostered}
-		if !rostered {
-			status = playerWaiverStatus(state, s.cfg, games, player.ID, player.NFLTeam, now)
-		}
-		onWaivers := status.State == AvailabilityOnWaivers
-		freeAgent := status.State == AvailabilityFreeAgent
-		_, claimedByMe := waiverClaimByTeamAndPlayer(state.WaiverClaims, teamID, player.ID)
-
-		row["free_agent"] = freeAgent
-		row["on_waivers"] = onWaivers
-		row["waiver_resolves"] = ""
-		if onWaivers {
-			// J3 F17: one shared sentence (waiverResolutionPhrase) for
-			// this pool row, the same player's MY CLAIMS row
-			// (waiverClaimResolutionView), and /team's Signal Watch, so
-			// no two surfaces can ever disagree about when a waiver
-			// resolves — a kickoff-lock's ResolvesAt is only ever an
-			// estimate; the live processor also requires every game's
-			// Final flag before awarding the claim.
-			row["waiver_resolves"] = waiverResolutionPhrase(s.cfg, player.NFLTeam, status, now)
-		}
-		// owner_name (item 9, 2026-08-31 post-wave audit) rides beside
-		// owner_abbr so the compact chip that shows the abbreviation
-		// (page.gsx's position-chip--locked, e.g. "W4") can also carry the
-		// full team name as a title/aria-label — the chip carried no name
-		// anywhere before this, only the bare code, with no title at all.
-		ownerAbbr, ownerName := "", ""
-		if rostered {
-			owningTeam := s.teamView(state, ownerID)
-			ownerAbbr = owningTeam.Abbreviation
-			ownerName = owningTeam.Name
-		}
-		row["owner_abbr"] = ownerAbbr
-		row["owner_name"] = ownerName
-		row["can_add"] = canEdit && open && freeAgent
-		row["can_claim"] = canEdit && open && onWaivers && !claimedByMe
-		row["claimed_by_me"] = claimedByMe
-		row["needs_drop"] = atCap
-		row["mine"] = canEdit && rostered && ownerID == teamID
-		dropLocked := rostered && ownerID == teamID && playerLockedForRosterMutation(state, games, lineupWeek, player, now)
-		dropLockReason := ""
-		if dropLocked {
-			// lineupWeek is an action/display selector and may already be W2
-			// while this player's W1 game is kicked but the persisted W1
-			// schedule is not final. Prefer the durable historical lock week
-			// so the explanation names the scoring week that is actually
-			// protected, not the later selector week.
-			lockWeek := lineupWeek
-			if historicalWeek, historicalLocked := playerLockedByUnfinalizedWeek(state, games, player.NFLTeam, now); historicalLocked {
-				lockWeek = historicalWeek
-			}
-			dropLockReason = fmt.Sprintf("DROP LOCKED: %s", lineupLockedMessage(player.Name, lockWeek, player.NFLTeam))
-		}
-		row["drop_locked"] = dropLocked
-		row["drop_lock_reason"] = dropLockReason
-		row["can_drop"] = canEdit && open && rostered && ownerID == teamID && !dropLocked
-
-		row["week_points"] = "—"
-		row["week_points_breakdown"] = ""
-		row["has_week_points"] = false
-		if line, joined := scoredByKey[playerStatKey(player)]; scoredWeek > 0 && joined {
-			points := entry.points
-			if sortMode == "rank" {
-				points = scorePlayerStats(line.Stats, scoringValues)
-			}
-			row["week_points"] = fmt.Sprintf("%.1f", points)
-			row["week_points_breakdown"] = ScoreBreakdownText(line.Stats, scoringValues)
-			row["has_week_points"] = true
-		}
-		rows = append(rows, row)
-	}
-
-	dropOptions := make([]map[string]any, 0, len(myRoster))
-	for _, id := range myRoster {
-		if player, ok := pool.byID[id]; ok {
-			if playerLockedForRosterMutation(state, games, lineupWeek, player, now) {
+	if !includePoolRows {
+		matchedCount := 0
+		for _, player := range pool.players {
+			if pos != "" && pos != "ALL" && player.Position != pos {
 				continue
 			}
-			label := fmt.Sprintf("%s (%s)", player.Name, player.Position)
-			// F3: an IR occupant stays offered as a drop choice, but its
-			// label says so plainly — effectiveRosterSize already excludes
-			// it from the cap, so dropping it frees no additional roster
-			// spot on top of the one IR already gave (it is priced at zero
-			// credit; see creditedDropCount, zones.go).
-			if zoneOfPlayer(state, teamID, id) == zoneIR {
-				label += " — IR, will not free a roster spot"
+			if !playerMatchesQuery(player, query) || (availFree && owner[player.ID] != "") {
+				continue
 			}
-			dropOptions = append(dropOptions, map[string]any{
-				"id":    player.ID,
-				"label": label,
+			if _, isWatched := watched[player.ID]; availWatch && !isWatched {
+				continue
+			}
+			matchedCount++
+		}
+		pagination = newPoolPagination(matchedCount, r.URL.Query().Get("page"))
+		rows = []map[string]any{}
+		dropOptions = []map[string]any{}
+	} else {
+		scoringValues := scoringValuesForState(state)
+		waiverLookup := newPrecomputedWaiverLookup(state, owner)
+		// Resolved once for the same reason scoringValues is: matchupIndexFor
+		// scans the whole schedule, and this pool renders every player in the
+		// league.
+		matchup := s.matchupIndexFor(games, pickemWeekForSchedule(games, now, state.Schedule))
+		matchupLabel, hasMatchupLabel = s.MatchupSourceLabel()
+		var scoredLines []WeekStatLine
+		scoredWeek, scoredLines, scoredComplete = s.poolScoredWeek(games, now)
+		scoredByKey := weekStatLinesByKey(scoredLines)
+		// drafted (wave 7, item 2) backs the ROSTERED owner chip's own "R3 ·
+		// P28" suffix (app/players/page.gsx) — resolved once here, not per
+		// row, matching scoringValues/matchup above.
+		drafted := draftedByPlayerID(state)
+
+		// Filter and rank the entire pool, then build display rows only for
+		// the page being returned.
+		type poolEntry struct {
+			index  int
+			points float64
+			scored bool
+		}
+		entries := make([]poolEntry, 0, len(pool.players))
+		for index, player := range pool.players {
+			if pos != "" && pos != "ALL" && player.Position != pos {
+				continue
+			}
+			if !playerMatchesQuery(player, query) || (availFree && owner[player.ID] != "") {
+				continue
+			}
+			if _, isWatched := watched[player.ID]; availWatch && !isWatched {
+				continue
+			}
+			entry := poolEntry{index: index}
+			if sortMode == "week" && scoredWeek > 0 {
+				if line, joined := scoredByKey[playerStatKey(player)]; joined {
+					entry.points, entry.scored = scorePlayerStats(line.Stats, scoringValues), true
+				}
+			}
+			entries = append(entries, entry)
+		}
+		// A posted result ranks above a missing result, even with negative
+		// points. Stable sorting keeps pool rank as the tiebreaker.
+		if sortMode == "week" {
+			sort.SliceStable(entries, func(i, j int) bool {
+				if entries[i].scored != entries[j].scored {
+					return entries[i].scored
+				}
+				return entries[i].points > entries[j].points
 			})
 		}
+		pagination = newPoolPagination(len(entries), r.URL.Query().Get("page"))
+		teamViewsByID := make(map[string]Team, 14)
+		rows = make([]map[string]any, 0, pagination.End-pagination.Start)
+		for _, entry := range entries[pagination.Start:pagination.End] {
+			player := pool.players[entry.index]
+			ownerID := owner[player.ID]
+			rostered := ownerID != ""
+			_, isWatched := watched[player.ID]
+			row := playerMap(player, scoringValues, matchup, drafted)
+			row["rostered"] = rostered
+			row["watched"] = isWatched
+			row["watch_toggle_value"] = "1"
+			row["watch_glyph"] = "☆"
+			row["watch_label"] = "Watch"
+			if isWatched {
+				row["watch_toggle_value"] = "0"
+				row["watch_glyph"] = "★"
+				row["watch_label"] = "Stop watching"
+			}
+
+			status := waiverStatus{State: AvailabilityRostered}
+			if !rostered {
+				status = waiverLookup.status(s.cfg, games, player.ID, player.NFLTeam, now)
+			}
+			onWaivers := status.State == AvailabilityOnWaivers
+			freeAgent := status.State == AvailabilityFreeAgent
+			_, claimedByMe := waiverClaimByTeamAndPlayer(state.WaiverClaims, teamID, player.ID)
+
+			row["free_agent"] = freeAgent
+			row["on_waivers"] = onWaivers
+			row["waiver_resolves"] = ""
+			if onWaivers {
+				// J3 F17: one shared sentence (waiverResolutionPhrase) for
+				// this pool row, the same player's MY CLAIMS row
+				// (waiverClaimResolutionView), and /team's Signal Watch, so
+				// no two surfaces can ever disagree about when a waiver
+				// resolves — a kickoff-lock's ResolvesAt is only ever an
+				// estimate; the live processor also requires every game's
+				// Final flag before awarding the claim.
+				row["waiver_resolves"] = waiverResolutionPhrase(s.cfg, player.NFLTeam, status, now)
+			}
+			// owner_name (item 9, 2026-08-31 post-wave audit) rides beside
+			// owner_abbr so the compact chip that shows the abbreviation
+			// (page.gsx's position-chip--locked, e.g. "W4") can also carry the
+			// full team name as a title/aria-label — the chip carried no name
+			// anywhere before this, only the bare code, with no title at all.
+			ownerAbbr, ownerName := "", ""
+			if rostered {
+				owningTeam, seen := teamViewsByID[ownerID]
+				if !seen {
+					owningTeam = s.teamView(state, ownerID)
+					teamViewsByID[ownerID] = owningTeam
+				}
+				ownerAbbr = owningTeam.Abbreviation
+				ownerName = owningTeam.Name
+			}
+			row["owner_abbr"] = ownerAbbr
+			row["owner_name"] = ownerName
+			row["can_add"] = canEdit && open && freeAgent
+			row["can_claim"] = canEdit && open && onWaivers && !claimedByMe
+			row["claimed_by_me"] = claimedByMe
+			row["needs_drop"] = atCap
+			row["mine"] = canEdit && rostered && ownerID == teamID
+			dropLocked := rostered && ownerID == teamID && playerLockedForRosterMutation(state, games, lineupWeek, player, now)
+			dropLockReason := ""
+			if dropLocked {
+				// lineupWeek is an action/display selector and may already be W2
+				// while this player's W1 game is kicked but the persisted W1
+				// schedule is not final. Prefer the durable historical lock week
+				// so the explanation names the scoring week that is actually
+				// protected, not the later selector week.
+				lockWeek := lineupWeek
+				if historicalWeek, historicalLocked := playerLockedByUnfinalizedWeek(state, games, player.NFLTeam, now); historicalLocked {
+					lockWeek = historicalWeek
+				}
+				dropLockReason = fmt.Sprintf("DROP LOCKED: %s", lineupLockedMessage(player.Name, lockWeek, player.NFLTeam))
+			}
+			row["drop_locked"] = dropLocked
+			row["drop_lock_reason"] = dropLockReason
+			row["can_drop"] = canEdit && open && rostered && ownerID == teamID && !dropLocked
+
+			row["week_points"] = "—"
+			row["week_points_breakdown"] = ""
+			row["has_week_points"] = false
+			if line, joined := scoredByKey[playerStatKey(player)]; scoredWeek > 0 && joined {
+				points := entry.points
+				if sortMode == "rank" {
+					points = scorePlayerStats(line.Stats, scoringValues)
+				}
+				row["week_points"] = fmt.Sprintf("%.1f", points)
+				row["week_points_breakdown"] = ScoreBreakdownText(line.Stats, scoringValues)
+				row["has_week_points"] = true
+			}
+			rows = append(rows, row)
+		}
+
+		dropOptions = make([]map[string]any, 0, len(myRoster))
+		for _, id := range myRoster {
+			if player, ok := pool.byID[id]; ok {
+				if playerLockedForRosterMutation(state, games, lineupWeek, player, now) {
+					continue
+				}
+				label := fmt.Sprintf("%s (%s)", player.Name, player.Position)
+				// F3: an IR occupant stays offered as a drop choice, but its
+				// label says so plainly — effectiveRosterSize already excludes
+				// it from the cap, so dropping it frees no additional roster
+				// spot on top of the one IR already gave (it is priced at zero
+				// credit; see creditedDropCount, zones.go).
+				if zoneOfPlayer(state, teamID, id) == zoneIR {
+					label += " — IR, will not free a roster spot"
+				}
+				dropOptions = append(dropOptions, map[string]any{
+					"id":    player.ID,
+					"label": label,
+				})
+			}
+		}
+		trendingAdds, trendingDrops = trendingMoves(state.Transactions, now)
 	}
 
 	order := waiverOrder(state, s.cfg, games, now)
@@ -661,7 +705,7 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 			if receipt.TeamID != teamID {
 				continue
 			}
-			myReceipts = append(myReceipts, s.waiverReceiptRow(receipt, false, false))
+			myReceipts = append(myReceipts, s.waiverReceiptRow(state, receipt, false, false))
 		}
 	}
 
@@ -675,7 +719,7 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 	commissionerReceipts := make([]map[string]any, 0, 50)
 	if isCommissioner {
 		for index := len(state.WaiverReceipts) - 1; index >= 0 && len(commissionerReceipts) < 50; index-- {
-			commissionerReceipts = append(commissionerReceipts, s.waiverReceiptRow(state.WaiverReceipts[index], true, true))
+			commissionerReceipts = append(commissionerReceipts, s.waiverReceiptRow(state, state.WaiverReceipts[index], true, true))
 		}
 	}
 
@@ -696,7 +740,6 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 		addLockedReason = "Roster moves open after the draft."
 	}
 
-	trendingAdds, trendingDrops := trendingMoves(state.Transactions, now)
 	return map[string]any{
 		"trending_adds":      trendingAdds,
 		"trending_drops":     trendingDrops,
@@ -785,6 +828,13 @@ func (s *Service) PlayersData(r *http.Request) map[string]any {
 // member, claim a seat, process waivers, or write persisted league state.
 func (s *Service) PlayersDataReadOnly(r *http.Request) map[string]any {
 	return s.PlayersData(r)
+}
+
+// PlayersWaiverDataReadOnly projects only the waiver-desk, claim-order, and
+// receipt state read by WaiverDeskRegion, preserving exact query/page return
+// parameters while skipping pool scoring, sorting, and row allocation.
+func (s *Service) PlayersWaiverDataReadOnly(r *http.Request) map[string]any {
+	return s.playersData(r, false)
 }
 
 // AddPlayer applies the roster-ops spec section 5.3 player-add action: an

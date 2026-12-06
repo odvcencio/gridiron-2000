@@ -29,16 +29,27 @@ func enclosingMediaMaxWidth(t *testing.T, css, marker string) (value string, ok 
 	}
 	const needle = "@media (max-width: "
 	searchSpace := css[:markerIndex]
-	lastOpen := strings.LastIndex(searchSpace, needle)
-	if lastOpen < 0 {
-		return "", false
+	depth := 0
+	for i := len(searchSpace) - 1; i >= 0; i-- {
+		switch searchSpace[i] {
+		case '}':
+			depth++
+		case '{':
+			if depth > 0 {
+				depth--
+				continue
+			}
+			lineStart := strings.LastIndexByte(searchSpace[:i], '\n') + 1
+			header := searchSpace[lineStart:i]
+			if idx := strings.Index(header, needle); idx >= 0 {
+				rest := header[idx+len(needle):]
+				if closeParen := strings.IndexByte(rest, ')'); closeParen >= 0 {
+					return rest[:closeParen], true
+				}
+			}
+		}
 	}
-	rest := searchSpace[lastOpen+len(needle):]
-	closeParen := strings.Index(rest, ")")
-	if closeParen < 0 {
-		return "", false
-	}
-	return rest[:closeParen], true
+	return "", false
 }
 
 // TestLineupSlotReflowMatchesShellBreakpoint covers gap-audit item 5 (wave

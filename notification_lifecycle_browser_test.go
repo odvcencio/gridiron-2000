@@ -241,13 +241,17 @@ func TestNotificationLifecycleChildProcess(t *testing.T) {
 		return nil
 	}, func(string, ...any) {})
 	service := league.Default()
-	service.SetNotifier(queue, true)
+	// This fixture drives evaluations explicitly after changing preferences.
+	// Keep the background notifier disabled through runtime startup so its
+	// immediate startup evaluation cannot enqueue before the first change.
+	service.SetNotifier(queue, false)
 	service.SetClockForTest(func() time.Time { return fixed })
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	runtime := &notificationLifecycleRuntime{service: service, queue: queue, capture: capture, ctx: ctx}
 	rt.Start(ctx)
+	service.SetNotifier(queue, true)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -296,9 +300,13 @@ func writeNotificationLifecycleFixture(t *testing.T) (configPath, statePath stri
 			"a@example.com": {TeamID: "team-1", Name: "Manager A", Email: "a@example.com"},
 			"b@example.com": {TeamID: "team-2", Name: "Manager B", Email: "b@example.com"},
 		},
-		TeamNames:   map[string]string{"team-1": "Aces", "team-2": "Bruisers"},
-		SentLog:     map[string]time.Time{},
-		NotifyPrefs: map[string]map[string]bool{},
+		TeamNames: map[string]string{"team-1": "Aces", "team-2": "Bruisers"},
+		SentLog:   map[string]time.Time{},
+		// Isolate the league-news scenario from game-day lineup warnings.
+		NotifyPrefs: map[string]map[string]bool{
+			"a@example.com": {"lineups": false},
+			"b@example.com": {"lineups": false},
+		},
 		Schedule: &league.SeasonSchedule{
 			Season: 2026, Seed: 17, GeneratedAt: notificationLifecycleNow.Add(-24 * time.Hour), StartWeek: 1,
 			Weeks: []league.ScheduleWeek{{Week: 1, Matchups: []league.LeagueMatchup{{
@@ -374,8 +382,10 @@ func waitNotificationLifecycleBody(t *testing.T, ctx context.Context, want strin
 	deadline := time.Now().Add(8 * time.Second)
 	var body string
 	for time.Now().Before(deadline) {
-		body = notificationLifecycleReadBody(t, ctx)
-		if strings.Contains(body, want) {
+		// A native POST replaces the document; retry transient DOM/context
+		// errors while that navigation is in progress.
+		err := chromedp.Run(ctx, chromedp.Evaluate(`document.body ? document.body.innerText : ""`, &body))
+		if err == nil && strings.Contains(body, want) {
 			return body
 		}
 		time.Sleep(browserPollInterval)
@@ -397,8 +407,8 @@ func reloadNotificationLifecycleSettings(t *testing.T, ctx context.Context, chil
 func assertNotificationLifecycleSettings(t *testing.T, ctx context.Context, expectedState, ownEmail string) string {
 	t.Helper()
 	body := notificationLifecycleReadBody(t, ctx)
-	if !strings.Contains(body, "EMAIL READY") {
-		t.Fatalf("notification settings did not report EMAIL READY: %q", body)
+	if !strings.Contains(body, "EMAIL CONFIGURED") {
+		t.Fatalf("notification settings did not report EMAIL CONFIGURED: %q", body)
 	}
 	if !strings.Contains(body, ownEmail) {
 		t.Fatalf("notification settings omitted the signed-in identity %q: %q", ownEmail, body)

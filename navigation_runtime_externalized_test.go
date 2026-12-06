@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-var navigationScriptTagPattern = regexp.MustCompile(`<script data-gosx-navigation="true" defer src="(/gosx/assets/runtime/navigation\.[0-9a-f]+\.js)" nonce="[^"]+"></script>`)
-var browserScriptTagPattern = regexp.MustCompile(`<script defer src="(/gridiron-browser/[0-9a-f]+\.js)" nonce="[^"]+"></script>`)
+var navigationScriptTagPattern = regexp.MustCompile(`<script data-gosx-navigation="true"[^>]*\bsrc="(/gosx/assets/runtime/navigation(?:-managed)?\.[0-9a-f]+\.js)"[^>]*></script>`)
+var browserScriptTagPattern = regexp.MustCompile(`<script\b[^>]*\bsrc="(/gridiron-browser/[0-9a-f]+\.js)"[^>]*\bnonce="[^"]+"[^>]*></script>`)
 
 func TestNavigationRuntimeIsExternalizedAndImmutable(t *testing.T) {
 	handler := buildHarnessApp(t, false)
@@ -32,7 +32,7 @@ func TestNavigationRuntimeIsExternalizedAndImmutable(t *testing.T) {
 	// client/runtime/host/navigation.ts's minified output) must not also
 	// be inlined anywhere in the document — that would mean both the old
 	// and new mechanisms fired.
-	if strings.Contains(body, "gosxHost") {
+	if strings.Contains(body, "gosxHost") || strings.Contains(body, "submitManagedActionForm") {
 		t.Error("GET /login still inlines the navigation runtime's own JS text alongside the externalized <script src> tag")
 	}
 
@@ -62,8 +62,8 @@ func TestNavigationRuntimeIsExternalizedAndImmutable(t *testing.T) {
 	if len(runtimeBody) < 50000 {
 		t.Errorf("GET %s body is %d bytes, want the full ~88KB navigation runtime", scriptHref, len(runtimeBody))
 	}
-	if !strings.Contains(runtimeBody, "gosxHost") {
-		t.Errorf("GET %s body does not look like the navigation runtime (no \"gosxHost\")", scriptHref)
+	if !strings.Contains(runtimeBody, "__gosx") {
+		t.Errorf("GET %s body does not look like the navigation runtime (no \"__gosx\")", scriptHref)
 	}
 	compressed := httptest.NewRequest(http.MethodGet, scriptHref, nil)
 	compressed.Header.Set("Accept-Encoding", "br, gzip")

@@ -127,12 +127,23 @@ const rosterCorrectionReviewField = "roster_correction_review"
 func adminNotificationReceiptText(receipt league.NotificationReceipt) string {
 	parts := make([]string, 0, 6)
 	if receipt.TransportNotWired {
-		parts = append(parts, "delivery not wired")
+		if receipt.Pushed > 0 {
+			parts = append(parts, "email delivery not wired")
+		} else {
+			parts = append(parts, "delivery not wired")
+		}
 	} else if receipt.TransportDisabled {
-		parts = append(parts, "delivery off")
+		if receipt.Pushed > 0 {
+			parts = append(parts, "email delivery off")
+		} else {
+			parts = append(parts, "delivery off")
+		}
 	}
 	if receipt.Queued > 0 {
 		parts = append(parts, fmt.Sprintf("%d queued", receipt.Queued))
+	}
+	if receipt.Pushed > 0 {
+		parts = append(parts, fmt.Sprintf("%d push queued", receipt.Pushed))
 	}
 	if receipt.PreferenceSuppressed > 0 {
 		parts = append(parts, fmt.Sprintf("%d suppressed", receipt.PreferenceSuppressed))
@@ -206,6 +217,11 @@ func init() {
 	if err := route.RegisterFileModuleHere(route.FileModuleOptions{
 		Load: func(ctx *route.RouteContext, page route.FilePage) (any, error) {
 			ctx.NoStore()
+			if league.Default().DemoMode() && !session.HasState(ctx.Request) {
+				if store := session.Current(ctx.Request); store != nil {
+					store.Set("demo_csrf", "1")
+				}
+			}
 			data := league.Default().AdminData(ctx.Request)
 			// The schedule panel's "Season" stat must read cfg.Season, the
 			// one source of league-season truth /commissioner's HQ card
@@ -975,7 +991,7 @@ func init() {
 				}
 				notice := "Announcement posted."
 				if alsoEmail {
-					notice += " Email: " + adminNotificationReceiptText(receipt) + "."
+					notice += " Notifications: " + adminNotificationReceiptText(receipt) + "."
 				}
 				actionui.RedirectBackWithNotice(ctx, adminSectionTarget("announcements"), notice)
 				return nil

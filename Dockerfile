@@ -114,7 +114,7 @@ RUN set -eu; \
     case "$islands_line" in \
         *'"islands": null'*) \
             guarded_bytes=0; \
-            for pattern in 'gosx-runtime*.wasm' 'wasm_exec.*' 'standard-go-wasm_exec.*' 'bootstrap-feature-scene3d*' 'hls.min.*' 'stripe-bridge*' 'relay*'; do \
+            for pattern in 'gosx-runtime*.wasm' 'wasm_exec.*' 'standard-go-wasm_exec.*' 'bootstrap-feature-scene3d*' 'bootstrap-feature-video*' 'hls.min.*' 'stripe-bridge*' 'relay*'; do \
                 for f in "$RUNTIME_DIR"/$pattern; do \
                     [ -e "$f" ] || continue; \
                     guarded_bytes=$((guarded_bytes + $(stat -c%s "$f"))); \

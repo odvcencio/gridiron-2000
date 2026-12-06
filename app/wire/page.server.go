@@ -7,6 +7,7 @@ import (
 	"net/http"
 	neturl "net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"gridiron-2000/internal/league"
@@ -858,8 +859,12 @@ func FeedFragment(request *http.Request, signals *signalwire.Service) gosx.Node 
 // its build checkout. The program is loaded exactly once per request, then
 // every row (or the empty state) is rendered through the typed components the
 // initial page uses; no second HTML/node implementation can drift from them.
+var loadWirePageProgram = sync.OnceValues(func() (*ir.Program, error) {
+	return route.LoadFileProgramHere("page.gsx")
+})
+
 func FeedFragmentWithError(request *http.Request, signals *signalwire.Service) (gosx.Node, error) {
-	program, err := route.LoadFileProgramHere("page.gsx")
+	program, err := loadWirePageProgram()
 	if err != nil {
 		return gosx.Node{}, fmt.Errorf("load wire page.gsx: %w", err)
 	}

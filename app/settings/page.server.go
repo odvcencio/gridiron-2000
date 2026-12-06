@@ -167,7 +167,7 @@ func notificationPreferenceSavedMessage(label string, enabled, deliveryReady boo
 	}
 	message := label + " is now " + state + "."
 	if enabled && !deliveryReady {
-		message += " It will send once the commissioner sets up email."
+		message += " Email will start when the commissioner sets it up."
 	}
 	return message
 }

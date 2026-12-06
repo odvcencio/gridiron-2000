@@ -985,7 +985,7 @@ func TestAnnouncementEmailToggleDisabledWithReasonWhenDeliveryOff(t *testing.T) 
 	if !strings.Contains(body, `name="also_email" value="true" disabled="disabled"`) {
 		t.Fatalf("also_email checkbox is not disabled when delivery is off: %s", body)
 	}
-	if !strings.Contains(body, "Also queue an email to the league — unavailable, delivery is off") {
+	if !strings.Contains(body, "Notify the league — unavailable, delivery is off") {
 		t.Fatalf("also_email checkbox is missing its adjacent reason: %s", body)
 	}
 }
@@ -1033,7 +1033,7 @@ func adminTestHandler(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatalf("BuildChecked: %v", err)
 	}
-	sessions := session.MustNew("admin-render-session-secret", session.Options{})
+	sessions := session.MustNew("admin-render-session-secret", session.Options{AllowInsecure: true})
 	return sessions.Middleware(sessions.Protect(built))
 }
 

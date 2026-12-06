@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"m31labs.dev/gosx/server"
@@ -64,7 +65,13 @@ func registerLeagueHeartbeatAPIs(app *server.App, recorder leaguePresenceRecorde
 	}
 	app.API("GET "+leaguePresenceEndpoint, func(ctx *server.Context) (any, error) {
 		ctx.NoStore()
-		recorder.RecordPresence(ctx.Request, now())
+		// GoSX switches hidden tabs to a slower background cadence and marks
+		// those pings with X-GoSX-Heartbeat-Visibility: hidden. Ignoring hidden
+		// pings preserves presence.go's documented 12s HERE -> 60s IDLE -> AWAY
+		// transition instead of flashing backgrounded tabs back to HERE once a minute.
+		if !strings.EqualFold(strings.TrimSpace(ctx.Request.Header.Get(server.NavigationHeartbeatVisibilityHeader)), "hidden") {
+			recorder.RecordPresence(ctx.Request, now())
+		}
 		return map[string]any{"ok": true}, nil
 	})
 	app.API("GET "+leagueVersionEndpoint, func(ctx *server.Context) (any, error) {

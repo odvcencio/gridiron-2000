@@ -851,11 +851,8 @@ func (s *Service) blitzLeaderboard(state PersistedState, slate string, slateGame
 		if !ok || len(entry.Players) == 0 {
 			continue
 		}
-		member := state.Members[owner]
-		name := strings.TrimSpace(member.Name)
-		if name == "" {
-			name = strings.Split(owner, "@")[0]
-		}
+		member, _ := memberByEmail(state.Members, owner)
+		name := s.pickemDisplayName(member, owner)
 		team := ""
 		if member.TeamID != "" {
 			team = s.teamAbbreviation(member.TeamID)
@@ -1013,10 +1010,7 @@ func (s *Service) BlitzData(r *http.Request) map[string]any {
 		}
 	}
 
-	location := s.draftTZ
-	if location == nil {
-		location, _ = time.LoadLocation(DefaultDraftTZ)
-	}
+	location := s.LeagueLocation()
 	games := make([]map[string]any, 0, len(slateGames))
 	for _, game := range slateGames {
 		locked := blitzGameLocked(game, now)
@@ -1103,7 +1097,7 @@ func (s *Service) BlitzData(r *http.Request) map[string]any {
 		"leaderboard_empty":     len(leaderboard) == 0,
 		"has_archive":           false,
 		"archive":               map[string]any{},
-		"league":                s.leagueMapForViewer(r),
+		"league":                s.leagueMapForSnapshot(r, state),
 	}
 	if snapshot.Health.State == "" {
 		data["blitz_state"] = BlitzStateLoading
@@ -1164,12 +1158,8 @@ func (s *Service) blitzArchiveMap(state PersistedState, snapshot BlitzSnapshot, 
 			continue
 		}
 		overall[owner] = total
-		member := state.Members[owner]
-		name := strings.TrimSpace(member.Name)
-		if name == "" {
-			name = strings.Split(owner, "@")[0]
-		}
-		displayName[owner] = name
+		member, _ := memberByEmail(state.Members, owner)
+		displayName[owner] = s.pickemDisplayName(member, owner)
 	}
 	best := 0.0
 	haveBest := false

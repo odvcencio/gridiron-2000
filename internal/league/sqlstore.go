@@ -118,6 +118,9 @@ func openDB(path string) (*sql.DB, error) {
 		"_pragma=synchronous(" + sqliteSyncMode + ")",
 		"_pragma=foreign_keys(1)",
 		"_pragma=busy_timeout(5000)",
+		"_pragma=temp_store(MEMORY)",
+		"_pragma=cache_size(-16000)",
+		"_pragma=journal_size_limit(67108864)",
 		"_txlock=immediate",
 	}, "&")
 	db, err := sql.Open("sqlite", dsn)
@@ -526,6 +529,60 @@ func allCollections() []collectionID {
 	return out
 }
 
+// stateEncoding returns the JSON-marshaled snapshot bytes and generation token
+// for s, memoizing the result across reads while s.stateGeneration is unchanged.
+func (s *Store) stateEncoding() ([]byte, uint64, time.Time, bool) {
+	s.mu.RLock()
+	gen := s.stateGeneration
+	if gen == 0 {
+		gen = 1
+	}
+	healthy := s.identityHealthyLocked()
+	if s.encodedStateGen == gen && s.encodedHealthy == healthy &&
+		len(s.state.Transactions) == s.encodedTxnLen && len(s.state.Picks) == s.encodedPickLen &&
+		s.encodedState != nil {
+		encoded := s.encodedState
+		override := s.state.DraftAtOverride
+		if !healthy && s.persistencePoison != nil {
+			override = s.poisonedState.DraftAtOverride
+		}
+		s.mu.RUnlock()
+		return encoded, gen, override, true
+	}
+	s.mu.RUnlock()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stateGeneration == 0 {
+		s.stateGeneration = 1
+	}
+	if s.encodedState != nil && (len(s.state.Transactions) != s.encodedTxnLen || len(s.state.Picks) != s.encodedPickLen) {
+		s.stateGeneration++
+	}
+	gen = s.stateGeneration
+	healthy = s.identityHealthyLocked()
+	if s.encodedStateGen == gen && s.encodedHealthy == healthy &&
+		len(s.state.Transactions) == s.encodedTxnLen && len(s.state.Picks) == s.encodedPickLen &&
+		s.encodedState != nil {
+		override := s.state.DraftAtOverride
+		if !healthy && s.persistencePoison != nil {
+			override = s.poisonedState.DraftAtOverride
+		}
+		return s.encodedState, gen, override, true
+	}
+	snap := s.snapshotLocked()
+	encoded, err := json.Marshal(snap)
+	if err != nil {
+		return []byte(err.Error()), gen, snap.DraftAtOverride, false
+	}
+	s.encodedState = encoded
+	s.encodedStateGen = gen
+	s.encodedHealthy = healthy
+	s.encodedTxnLen = len(s.state.Transactions)
+	s.encodedPickLen = len(s.state.Picks)
+	return encoded, gen, snap.DraftAtOverride, true
+}
+
 // tableDef describes one physical table: its primary-key columns and its
 // value columns, in the order emit produces them.
 type tableDef struct {
@@ -673,6 +730,7 @@ const (
 	kvWatchlists              = "watchlists"
 	kvLockerReactions         = "locker_reactions"
 	kvPushSubscriptions       = "push_subscriptions"
+	kvNotificationOutbox      = "notification_outbox"
 	kvFinalGameStats          = "final_game_stats"
 )
 
@@ -763,6 +821,9 @@ var collectionSpecs = [collectionCount]collectionSpec{
 			}
 			if len(st.PushSubscriptions) > 0 {
 				put(kvPushSubscriptions, sink.jsonValue(st.PushSubscriptions))
+			}
+			if len(st.NotificationOutbox) > 0 {
+				put(kvNotificationOutbox, sink.jsonValue(st.NotificationOutbox))
 			}
 			if len(st.FinalGameStats) > 0 {
 				put(kvFinalGameStats, sink.jsonValue(st.FinalGameStats))
@@ -1241,13 +1302,8 @@ func (s *Store) writeDirtyLocked() error {
 	// failed transaction leaves the dirty bit set for the retry path.
 	advanceSchemaMarker := !s.persistedSchemaKnown || s.persistedSchemaVersion != currentSchemaVersion
 	s.state.SchemaVersion = currentSchemaVersion
-	s.dirty |= 1 << uint(colScalars)
-	// A load normalizes the in-memory state to the current schema before
-	// rebuilding the shadow. Remove the marker from that normalized shadow so
-	// the persisted value is always upserted when this transaction claims the
-	// current logical schema. This closes the old-marker/new-collection gap
-	// without making callers remember to dirty colScalars themselves.
 	if advanceSchemaMarker {
+		s.dirty |= 1 << uint(colScalars)
 		if table := s.shadow["kv"]; table != nil {
 			delete(table, rowKeyString([]any{kvSchemaVersion}))
 		}
@@ -1337,9 +1393,11 @@ func (s *Store) writeDirtyLocked() error {
 	// schema actually persisted, rather than the normalized in-memory state.
 	// A read failure does not turn a successful mutation into a write failure;
 	// the last known marker remains the truthful evidence available to health.
-	if version, known, readErr := logicalSchemaVersion(s.db); readErr == nil && known {
-		s.persistedSchemaVersion = version
-		s.persistedSchemaKnown = true
+	if advanceSchemaMarker || !s.persistedSchemaKnown || s.persistedSchemaVersion != currentSchemaVersion {
+		if version, known, readErr := logicalSchemaVersion(s.db); readErr == nil && known {
+			s.persistedSchemaVersion = version
+			s.persistedSchemaKnown = true
+		}
 	}
 
 	for _, c := range changes {
@@ -1593,6 +1651,11 @@ func loadStateFromDBMode(db *sql.DB, repairIdentity bool) (PersistedState, error
 			return state, fmt.Errorf("kv %s: %w", kvPushSubscriptions, err)
 		}
 		state.PushSubscriptions = subs
+	}
+	if raw, ok := scalars[kvNotificationOutbox]; ok {
+		if err := json.Unmarshal([]byte(raw), &state.NotificationOutbox); err != nil {
+			return state, fmt.Errorf("kv %s: %w", kvNotificationOutbox, err)
+		}
 	}
 	if raw, ok := scalars[kvLineupAutoFilled]; ok {
 		var autoFilled map[string]map[int]map[string]bool

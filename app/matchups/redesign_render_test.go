@@ -153,7 +153,7 @@ func TestRedesignedFeaturedTableRendersSlotProjTotalsAndBenches(t *testing.T) {
 		`<summary>Bench</summary>`,
 		`data-gosx-live-bind="benchTotal.`,
 		`data-gosx-live-bind="benchLeft.`,
-		`class="proj starter-cell__proj" role="cell"> <span class="projection-cell projection-value"`,
+		`class="proj starter-cell__proj" role="cell"> <button type="button" class="projection-cell projection-value"`,
 		`data-gosx-live-bind="starterOriginalProj.`,
 		`class="projection-tip"`, `ORIGINAL PROJECTION`,
 		`class="starter-progress__ring"`, `data-gosx-live-bind="starterProgressQ1.`, `data-gosx-live-bind="starterProgressSummary.`,
@@ -189,7 +189,7 @@ func TestRedesignedFeaturedTableRendersSlotProjTotalsAndBenches(t *testing.T) {
 
 	// PROJ always renders a real number, never borrowing PTS's own
 	// not-yet-known dash placeholder.
-	projValueRE := regexp.MustCompile(`class="proj starter-cell__proj" role="cell">\s*<span class="projection-cell projection-value"[^>]*>\s*<span class="projection-value__number" data-gosx-live-bind="starterOriginalProj\.[^"]*">(\d+\.\d)</span>`)
+	projValueRE := regexp.MustCompile(`class="proj starter-cell__proj" role="cell">\s*<button type="button" class="projection-cell projection-value"[^>]*>\s*<span class="projection-value__number" data-gosx-live-bind="starterOriginalProj\.[^"]*">(\d+\.\d)</span>`)
 	if !projValueRE.MatchString(body) {
 		t.Error("no starter-cell__proj cell rendered a real decimal PROJ value")
 	}

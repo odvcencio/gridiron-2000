@@ -117,6 +117,12 @@ type Store struct {
 	// immediately instead of waiting up to cacheFor for the unrelated
 	// poller version to move.
 	scheduleGeneration int64
+	stateGeneration    uint64
+	encodedState       []byte
+	encodedStateGen    uint64
+	encodedHealthy     bool
+	encodedTxnLen      int
+	encodedPickLen     int
 	identityUnhealthy  bool
 	// identityPreflightHook is a test-only seam that runs after the fast
 	// authority read and before the final Store lock, allowing seat churn to
@@ -394,6 +400,43 @@ func (s *Store) Snapshot() PersistedState {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.snapshotLocked()
+}
+
+// Fast read-only accessors for single-field checks that previously cloned the
+// entire league state via Snapshot().
+func (s *Store) draftStarted() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.state.DraftStarted
+}
+
+func (s *Store) hasSavedLineup(teamID string, week int) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	byWeek, ok := s.state.Lineups[teamID]
+	if !ok {
+		return false
+	}
+	return len(byWeek[week]) > 0
+}
+
+func (s *Store) scheduleSnapshot() *SeasonSchedule {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneSchedule(s.state.Schedule)
+}
+
+func (s *Store) hasPendingCoInvite(email string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	_, ok := s.state.CoInvites[email]
+	return ok
+}
+
+func (s *Store) autopickEnabled(teamID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.state.Autopick[teamID]
 }
 
 // ReadableSnapshot couples persistence health and the cloned state under one
@@ -2001,6 +2044,7 @@ func (s *Store) pruneSentLogPrefixesLocked(prefixes ...string) {
 		for _, prefix := range prefixes {
 			if strings.HasPrefix(key, prefix) {
 				delete(s.state.SentLog, key)
+				delete(s.state.NotificationOutbox, key)
 				break
 			}
 		}
@@ -2757,12 +2801,14 @@ func (s *Store) PruneSentLog(cutoff time.Time, prefixes ...string) error {
 	for key, sentAt := range s.state.SentLog {
 		if !cutoff.IsZero() && sentAt.Before(cutoff) {
 			delete(s.state.SentLog, key)
+			delete(s.state.NotificationOutbox, key)
 			deleted = true
 			continue
 		}
 		for _, prefix := range prefixes {
 			if strings.HasPrefix(key, prefix) {
 				delete(s.state.SentLog, key)
+				delete(s.state.NotificationOutbox, key)
 				deleted = true
 				break
 			}
@@ -2771,7 +2817,7 @@ func (s *Store) PruneSentLog(cutoff time.Time, prefixes ...string) error {
 	if !deleted {
 		return nil
 	}
-	return s.persistLocked(colSentLog)
+	return s.persistLocked(colSentLog, colScalars)
 }
 
 // SetNotifyPref records one member's category preference. Only overrides
@@ -3163,6 +3209,7 @@ func (s *Store) mutateAvatarIdentity(teamID string, actor seatActor, commissione
 			got := avatarIdentityOf(stored, teamID)
 			if got == desired {
 				s.state = stored
+				s.bumpStateGenerationLocked()
 				if rebuildErr := s.rebuildShadowLocked(); rebuildErr != nil {
 					s.poisonIdentityLocked(before, beforeDirty)
 					return false, ErrPersistenceIndeterminate
@@ -3179,6 +3226,7 @@ func (s *Store) mutateAvatarIdentity(teamID string, actor seatActor, commissione
 				// authoritative database, then restore the exact prior in-memory
 				// candidate and dirty mask so unrelated pending work is not lost.
 				s.state = stored
+				s.bumpStateGenerationLocked()
 				if rebuildErr := s.rebuildShadowLocked(); rebuildErr != nil {
 					s.poisonIdentityLocked(before, beforeDirty)
 					return false, ErrPersistenceIndeterminate
@@ -3211,6 +3259,16 @@ func (s *Store) poisonIdentityLocked(before PersistedState, beforeDirty uint32) 
 	s.poisonedDirty = beforeDirty
 	s.state = cloneState(before)
 	s.dirty = beforeDirty
+	s.bumpStateGenerationLocked()
+}
+
+func (s *Store) bumpStateGenerationLocked() {
+	if s.stateGeneration == 0 {
+		s.stateGeneration = 2
+	} else {
+		s.stateGeneration++
+	}
+	s.encodedStateGen = 0
 }
 
 func (s *Store) claimBadgeForActor(teamID, motif string, actor seatActor) error {
@@ -4786,6 +4844,7 @@ func (s *Store) LockerGeneration() int64 {
 func (s *Store) persistLocked(cols ...collectionID) error {
 	if err := s.writeErrorLocked(); err != nil {
 		if s.persistencePoison == nil {
+			s.bumpStateGenerationLocked()
 			return err
 		}
 		// Mutators use copy-on-write only for avatar identity; the older
@@ -4795,8 +4854,10 @@ func (s *Store) persistLocked(cols ...collectionID) error {
 		// candidate after the fatal identity ambiguity.
 		s.state = cloneState(s.poisonedState)
 		s.dirty = s.poisonedDirty
+		s.bumpStateGenerationLocked()
 		return err
 	}
+	s.bumpStateGenerationLocked()
 	const rosterMoves = 1<<colPicks | 1<<colTransactions | 1<<colLineups | 1<<colRosterZones
 	hasRosterChange := false
 	for _, id := range cols {
@@ -4877,6 +4938,7 @@ func cloneState(in PersistedState) PersistedState {
 		ClockDurationSec:        in.ClockDurationSec,
 		Autopick:                make(map[string]bool, len(in.Autopick)),
 		SentLog:                 make(map[string]time.Time, len(in.SentLog)),
+		NotificationOutbox:      make(map[string]NotificationDelivery, len(in.NotificationOutbox)),
 		NotifyPrefs:             make(map[string]map[string]bool, len(in.NotifyPrefs)),
 		ScoringChangedAt:        in.ScoringChangedAt,
 		Schedule:                cloneSchedule(in.Schedule),
@@ -4953,6 +5015,9 @@ func cloneState(in PersistedState) PersistedState {
 	}
 	for key, value := range in.SentLog {
 		out.SentLog[key] = value
+	}
+	for key, value := range in.NotificationOutbox {
+		out.NotificationOutbox[key] = value
 	}
 	for email, prefs := range in.NotifyPrefs {
 		inner := make(map[string]bool, len(prefs))
@@ -5057,8 +5122,12 @@ func cloneState(in PersistedState) PersistedState {
 	for postID, note := range in.LockerCommissionerNotes {
 		out.LockerCommissionerNotes[postID] = note
 	}
+	// FinalGameStats entries are strictly immutable once inserted (cloned on
+	// write by RecordFinalGameStats and replaced via fresh maps on reopen/reset).
+	// Shallow-copying the outer map isolates map mutations while avoiding
+	// deep-cloning thousands of frozen stat maps on every read snapshot.
 	for key, record := range in.FinalGameStats {
-		out.FinalGameStats[key] = cloneFinalGameStats(record)
+		out.FinalGameStats[key] = record
 	}
 	for k, v := range in.TradeBlock {
 		out.TradeBlock[k] = v

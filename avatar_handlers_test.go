@@ -402,6 +402,7 @@ func TestAvatarMultipartEnvelopeLimitRunsOutsideRealGoSXSessionProtection(t *tes
 	getResponse := httptest.NewRecorder()
 	var token string
 	manager.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		session.Current(r).Set("viewer", "team-1")
 		token = session.Token(r)
 		w.WriteHeader(http.StatusOK)
 	})).ServeHTTP(getResponse, httptest.NewRequest(http.MethodGet, "http://localhost/team", nil))

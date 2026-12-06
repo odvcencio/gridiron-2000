@@ -19,7 +19,7 @@ const pickemMarketSyncPeriod = time.Minute
 // Zero-kickoff/TBA games do not participate in boundary discovery.
 func pickemWeekMarketLock(games []GameInfo, eastern *time.Location) time.Time {
 	if eastern == nil {
-		eastern, _ = time.LoadLocation("America/New_York")
+		eastern, _ = cachedLoadLocation("America/New_York")
 	}
 	var earliest, firstThursday time.Time
 	for _, game := range games {
@@ -95,13 +95,20 @@ func (s *Store) ReconcilePickemMarkets(now time.Time, games []GameInfo, eastern 
 	if err := s.writeErrorLocked(); err != nil {
 		return err
 	}
+	if eastern == nil {
+		eastern, _ = cachedLoadLocation("America/New_York")
+	}
 	weekGames := make(map[int][]GameInfo)
 	for _, game := range games {
 		weekGames[game.Week] = append(weekGames[game.Week], game)
 	}
+	weekLocks := make(map[int]time.Time, len(weekGames))
+	for wk, wkGames := range weekGames {
+		weekLocks[wk] = pickemWeekMarketLock(wkGames, eastern)
+	}
 	changed := false
 	for _, game := range games {
-		weekLock := pickemWeekMarketLock(weekGames[game.Week], eastern)
+		weekLock := weekLocks[game.Week]
 		lockAt := pickemMarketLock(game, weekLock)
 		if lockAt.IsZero() {
 			continue

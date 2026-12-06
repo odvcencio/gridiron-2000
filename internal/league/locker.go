@@ -319,8 +319,8 @@ func (s *Service) LockerData(r *http.Request) map[string]any {
 		readOnlyReason = "League admission is required to post in the Locker Room."
 	}
 	return map[string]any{
-		"viewer":           s.Viewer(r),
-		"league":           s.leagueMapForViewer(r),
+		"viewer":           s.viewerForSnapshot(r, state),
+		"league":           s.leagueMapForSnapshot(r, state),
 		"timezone":         FriendlyTimezoneLabel(location.String()),
 		"admitted":         admitted,
 		"is_commissioner":  commissioner,

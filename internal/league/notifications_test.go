@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -729,20 +730,92 @@ func TestLineupWarningSendsInsideWindowWhenLineupWarns(t *testing.T) {
 	}
 }
 
+func TestLineupWarningSkipsMembersWithoutTeams(t *testing.T) {
+	kickoff := time.Date(2026, 9, 13, 17, 0, 0, 0, time.UTC)
+	svc := lineupWarningTestService(t, kickoff, lineupFixturePlayers())
+	state := svc.store.Snapshot()
+	state.Members = map[string]Member{"unseated@example.com": {Email: "unseated@example.com"}}
+	svc.evalLineupWarnings(state, kickoff.Add(-time.Hour))
+	if got := svc.notifyQueue.Depth(); got != 0 {
+		t.Fatalf("unseated member received %d lineup warnings", got)
+	}
+	if got := sentLogCount(svc.store.Snapshot(), "lineupwarn:"); got != 0 {
+		t.Fatalf("unseated member has %d lineup warning records", got)
+	}
+}
+
+func TestNotifierEvaluatesDueWarningsOnStartup(t *testing.T) {
+	kickoff := time.Date(2026, 9, 13, 17, 0, 0, 0, time.UTC)
+	svc := lineupWarningTestService(t, kickoff, lineupFixturePlayers())
+	svc.now = func() time.Time { return kickoff.Add(-12 * time.Hour) }
+	delivered := make(chan notify.Message, 8)
+	queue := notify.New(func(m notify.Message) error { delivered <- m; return nil }, nil)
+	svc.SetNotifier(queue, true)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	queue.Start(ctx)
+	svc.StartNotifier(ctx)
+	timeout := time.NewTimer(3 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case msg := <-delivered:
+			if msg.Category == categoryLineups {
+				return
+			}
+		case <-timeout.C:
+			t.Fatal("due lineup warning was not sent when notifier started")
+		}
+	}
+}
+
+func TestLineupWarningContent(t *testing.T) {
+	kickoff := time.Date(2026, 9, 13, 17, 0, 0, 0, time.UTC)
+	svc := lineupWarningTestService(t, kickoff, lineupFixturePlayers())
+	message := svc.buildLineupWarning(Member{Email: "manager@example.com"}, EffectiveLineup{}, []lineupProblem{
+		{SlotID: "QB", PlayerLabel: "EMPTY", Issue: "EMPTY"},
+		{SlotID: "RB1", PlayerLabel: "Player One", Issue: "OUT", Replacement: "Player Two"},
+	}, 1, kickoff)
+	for _, content := range []string{"QB", "EMPTY", "No eligible bench replacement", "Player One", "OUT", "Replacement: Player Two", "Some slots may remain empty"} {
+		if !strings.Contains(message.Text, content) || !strings.Contains(message.HTML, content) {
+			t.Errorf("lineup warning missing %q from text or HTML", content)
+		}
+	}
+}
+
 // TestLineupWarningRecordsWithoutSendingPastWindow pins the N2/N3 rule N18
 // reuses: once now is past firstKickoff, the key is recorded but nothing
 // sends — a stale warning is worse than none.
-func TestLineupWarningRecordsWithoutSendingPastWindow(t *testing.T) {
+func TestLineupWarningDoesNotSendAfterLastGameDayStarts(t *testing.T) {
 	kickoff := time.Date(2026, 9, 13, 17, 0, 0, 0, time.UTC)
 	svc := lineupWarningTestService(t, kickoff, lineupFixturePlayers())
 
 	svc.evalLineupWarnings(svc.store.Snapshot(), kickoff.Add(time.Minute)) // past kickoff
 	state := svc.store.Snapshot()
-	if got := sentLogCount(state, "lineupwarn:"); got != 1 {
-		t.Fatalf("SentLog lineupwarn: entries past the window = %d, want 1 (recorded, not sent)", got)
+	if got := sentLogCount(state, "lineupwarn:"); got != 0 {
+		t.Fatalf("SentLog lineupwarn: entries past the window = %d, want 0", got)
 	}
 	if got := svc.notifyQueue.Depth(); got != 0 {
 		t.Fatalf("queue depth past the window = %d, want 0", got)
+	}
+}
+
+func TestLineupWarningsRepeatForLaterGameDay(t *testing.T) {
+	thursday := time.Date(2026, 9, 10, 20, 15, 0, 0, time.UTC)
+	sunday := time.Date(2026, 9, 13, 17, 0, 0, 0, time.UTC)
+	svc := lineupWarningTestService(t, thursday, lineupFixturePlayers())
+	svc.SetScheduleSource(func() []GameInfo {
+		return []GameInfo{
+			{ID: "thu", Week: 1, Kickoff: thursday, Away: "PIT", Home: "NYJ"},
+			{ID: "sun", Week: 1, Kickoff: sunday, Away: "TB", Home: "DAL"},
+			{ID: "sun-late", Week: 1, Kickoff: sunday.Add(3 * time.Hour), Away: "KC", Home: "BUF"},
+		}
+	})
+	svc.evalLineupWarnings(svc.store.Snapshot(), thursday.Add(-time.Hour))
+	svc.evalLineupWarnings(svc.store.Snapshot(), sunday.Add(-time.Hour))
+	svc.evalLineupWarnings(svc.store.Snapshot(), sunday.Add(-30*time.Minute))
+	if got := svc.notifyQueue.Depth(); got != 2 {
+		t.Fatalf("game-day reminders = %d, want one Thursday and one Sunday", got)
 	}
 }
 
@@ -951,5 +1024,255 @@ func TestBuildWaiverResultNeverDisclosesWinningBidToBeatenTeam(t *testing.T) {
 	}
 	if !strings.Contains(rn.Text, "9 FAAB") {
 		t.Fatalf("beaten notification must still show the team's own bid: %q", rn.Text)
+	}
+}
+
+func TestLineupWarningCatchesNewSundayProblemAfterCleanThursday(t *testing.T) {
+	thursday := time.Date(2026, 9, 10, 20, 15, 0, 0, time.UTC)
+	sunday := time.Date(2026, 9, 13, 17, 0, 0, 0, time.UTC)
+	players := lineupFixtureRoster()
+	for i := range players {
+		players[i].NFLTeam = "TB"
+		players[i].ByeWeek = 0
+	}
+	svc := lineupWarningTestService(t, thursday, players)
+	if err := svc.store.SetLineupSlot("team-1", 1, "QB", players[0].ID, thursday.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	svc.SetScheduleSource(func() []GameInfo {
+		return []GameInfo{
+			{ID: "thu", Week: 1, Kickoff: thursday, Away: "PIT", Home: "NYJ"},
+			{ID: "sun", Week: 1, Kickoff: sunday, Away: "TB", Home: "KC"},
+		}
+	})
+	svc.evalLineupWarnings(svc.store.Snapshot(), thursday.Add(-time.Hour))
+	if got := svc.notifyQueue.Depth(); got != 0 {
+		t.Fatalf("clean Thursday lineup queued %d warnings", got)
+	}
+	players[0].Injury = "Out"
+	svc.SetPlayerSource(func() ([]Player, int64, string) { return players, 2, "test" })
+	svc.evalLineupWarnings(svc.store.Snapshot(), sunday.Add(-time.Hour))
+	if got := svc.notifyQueue.Depth(); got != 1 {
+		t.Fatalf("new Sunday problem queued %d warnings, want 1", got)
+	}
+}
+
+func TestLineupActionDeadlineUsesAffectedPlayerLock(t *testing.T) {
+	thursday := time.Date(2026, 9, 10, 20, 15, 0, 0, time.UTC)
+	sunday := time.Date(2026, 9, 13, 17, 0, 0, 0, time.UTC)
+	games := []GameInfo{{Week: 1, Kickoff: thursday, Away: "PIT", Home: "NYJ"}, {Week: 1, Kickoff: sunday, Away: "TB", Home: "KC"}}
+	lineup := EffectiveLineup{Week: 1, Slots: []SlotAssignment{
+		{Slot: SlotInstance{ID: "QB"}, HasPlayer: true, Player: Player{NFLTeam: "TB"}, WarnInjury: true},
+		{Slot: SlotInstance{ID: "RB"}},
+	}}
+	got, ok := nextProblemPlayerLock(lineup, games, thursday.Add(-time.Hour))
+	if !ok || !got.Equal(sunday) {
+		t.Fatalf("affected player lock = %v, %v; want Sunday %v", got, ok, sunday)
+	}
+	lineup.Slots[0].Locked = true
+	if got, ok := nextProblemPlayerLock(lineup, games, thursday.Add(time.Hour)); ok {
+		t.Fatalf("empty slot invented a deadline: %v", got)
+	}
+}
+
+func TestLineupWarningSkipsPreDraftEmptyRoster(t *testing.T) {
+	kickoff := time.Date(2026, 9, 13, 17, 0, 0, 0, time.UTC)
+	svc, _ := newNotifyTestService(t, kickoff, kickoff.Add(-72*time.Hour))
+	svc.SetScheduleSource(func() []GameInfo {
+		return []GameInfo{{ID: "g1", Week: 1, Kickoff: kickoff, Away: "PIT", Home: "NYJ"}}
+	})
+	svc.SetPlayerSource(func() ([]Player, int64, string) { return lineupFixturePlayers(), 1, "test" })
+	if _, _, err := svc.store.AssignMember("manager@example.com", "Manager One"); err != nil {
+		t.Fatal(err)
+	}
+	// Team is claimed, but no players have been drafted (pre-draft or Pick'em-only league).
+	svc.evalLineupWarnings(svc.store.Snapshot(), kickoff.Add(-12*time.Hour))
+	if got := svc.notifyQueue.Depth(); got != 0 {
+		t.Fatalf("pre-draft empty roster queued %d warnings, want 0", got)
+	}
+	if got := sentLogCount(svc.store.Snapshot(), "lineupwarn:"); got != 0 {
+		t.Fatalf("pre-draft empty roster logged %d lineupwarn entries, want 0", got)
+	}
+}
+
+func TestLineupWarningSkipsWhenPlayerPoolUnavailableOrUnresolved(t *testing.T) {
+	kickoff := time.Date(2026, 9, 13, 17, 0, 0, 0, time.UTC)
+	players := lineupFixtureRoster()
+	svc := lineupWarningTestService(t, kickoff, players)
+
+	// 1) Unavailable player pool (e.g., startup before first sync or upstream outage).
+	svc.SetPlayerSource(func() ([]Player, int64, string) { return nil, 0, "unavailable" })
+	svc.evalLineupWarnings(svc.store.Snapshot(), kickoff.Add(-12*time.Hour))
+	if got := svc.notifyQueue.Depth(); got != 0 {
+		t.Fatalf("unavailable player pool queued %d warnings, want 0", got)
+	}
+
+	// 2) Live pool whose IDs do not resolve the team's drafted roster (ID mismatch / partial pool).
+	svc.SetPlayerSource(func() ([]Player, int64, string) {
+		return []Player{{ID: "unrelated-1", Name: "Other Player", Position: "QB", NFLTeam: "KC"}}, 2, "live"
+	})
+	svc.evalLineupWarnings(svc.store.Snapshot(), kickoff.Add(-12*time.Hour))
+	if got := svc.notifyQueue.Depth(); got != 0 {
+		t.Fatalf("unresolved roster queued %d warnings, want 0", got)
+	}
+}
+
+func TestLineupWarningSkipsClosedWeekByeAndPostFantasyWeeks(t *testing.T) {
+	kickoffW1 := time.Date(2026, 9, 13, 17, 0, 0, 0, time.UTC)
+	kickoffW2 := kickoffW1.Add(7 * 24 * time.Hour)
+	kickoffW3 := kickoffW2.Add(7 * 24 * time.Hour)
+	kickoffW18 := kickoffW1.Add(17 * 7 * 24 * time.Hour)
+
+	svc := lineupWarningTestService(t, kickoffW1, lineupFixturePlayers())
+	svc.SetScheduleSource(func() []GameInfo {
+		return []GameInfo{
+			{ID: "g-w1", Week: 1, Kickoff: kickoffW1, Away: "PIT", Home: "NYJ"},
+			{ID: "g-w2", Week: 2, Kickoff: kickoffW2, Away: "PIT", Home: "NYJ"},
+			{ID: "g-w3", Week: 3, Kickoff: kickoffW3, Away: "PIT", Home: "NYJ"},
+			{ID: "g-w18", Week: 18, Kickoff: kickoffW18, Away: "PIT", Home: "NYJ"},
+		}
+	})
+
+	// Configure a regular-season schedule where Week 1 is finalized, Week 2 is
+	// team-1's fantasy BYE, and Week 3 has an open matchup for team-1.
+	state := svc.store.Snapshot()
+	state.Schedule = &SeasonSchedule{
+		Season:    svc.cfg.Season,
+		StartWeek: 1,
+		Weeks: []ScheduleWeek{
+			{Week: 1, Matchups: []LeagueMatchup{{ID: "m1", Week: 1, HomeTeamID: "team-1", AwayTeamID: "team-2", Final: true}}},
+			{Week: 2, ByeTeamID: "team-1", Matchups: []LeagueMatchup{{ID: "m2", Week: 2, HomeTeamID: "team-2", AwayTeamID: "team-3"}}},
+			{Week: 3, Matchups: []LeagueMatchup{{ID: "m3", Week: 3, HomeTeamID: "team-1", AwayTeamID: "team-3"}}},
+		},
+	}
+
+	// Closed week (Week 1) must stay silent.
+	svc.evalLineupWarnings(state, kickoffW1.Add(-6*time.Hour))
+	if got := svc.notifyQueue.Depth(); got != 0 {
+		t.Fatalf("closed week queued %d warnings, want 0", got)
+	}
+
+	// Fantasy BYE week (Week 2) must stay silent.
+	svc.evalLineupWarnings(state, kickoffW2.Add(-6*time.Hour))
+	if got := svc.notifyQueue.Depth(); got != 0 {
+		t.Fatalf("fantasy BYE week queued %d warnings, want 0", got)
+	}
+
+	// Post-fantasy week (Week 18) with no playoff matchup must stay silent.
+	svc.evalLineupWarnings(state, kickoffW18.Add(-6*time.Hour))
+	if got := svc.notifyQueue.Depth(); got != 0 {
+		t.Fatalf("post-fantasy week without playoff matchup queued %d warnings, want 0", got)
+	}
+
+	// Open regular-season week (Week 3) must still warn.
+	svc.evalLineupWarnings(state, kickoffW3.Add(-6*time.Hour))
+	if got := svc.notifyQueue.Depth(); got != 1 {
+		t.Fatalf("open regular-season week queued %d warnings, want 1", got)
+	}
+
+	// Active non-bye playoff matchup covering Week 18 must warn.
+	state.Playoffs = &PlayoffState{
+		Matchups: []PlayoffMatchup{
+			{ID: "p1", Week: 18, HomeTeamID: "team-1", AwayTeamID: "team-2", Final: false},
+		},
+	}
+	svc.evalLineupWarnings(state, kickoffW18.Add(-6*time.Hour))
+	if got := svc.notifyQueue.Depth(); got != 2 {
+		t.Fatalf("active playoff matchup queued total %d warnings, want 2", got)
+	}
+}
+
+func TestPickemReminderFiresPreThursdayAndSaturdayEvening(t *testing.T) {
+	loc, err := time.LoadLocation(DefaultDraftTZ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	thuKick := time.Date(2026, 9, 10, 20, 15, 0, 0, loc) // Thu 8:15 PM ET
+	sunEarly := time.Date(2026, 9, 13, 13, 0, 0, 0, loc) // Sun 1:00 PM ET
+	sunLate := time.Date(2026, 9, 13, 16, 25, 0, 0, loc) // Sun 4:25 PM ET
+	monKick := time.Date(2026, 9, 14, 20, 15, 0, 0, loc) // Mon 8:15 PM ET
+	games := []GameInfo{
+		{ID: "thu", Week: 1, Kickoff: thuKick.UTC(), Away: "PIT", Home: "NYJ"},
+		{ID: "sun1", Week: 1, Kickoff: sunEarly.UTC(), Away: "TB", Home: "KC"},
+		{ID: "sun2", Week: 1, Kickoff: sunLate.UTC(), Away: "BUF", Home: "SF"},
+		{ID: "mon", Week: 1, Kickoff: monKick.UTC(), Away: "DAL", Home: "PHI"},
+	}
+
+	wedNight := time.Date(2026, 9, 9, 21, 0, 0, 0, loc) // Wed 9:00 PM ET (23h15m before TNF)
+	svc := pickemReminderTestService(t, wedNight.UTC(), games)
+	if _, _, err := svc.store.AssignMember("alice@example.com", "Alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.store.AssignMember("bob@example.com", "Bob"); err != nil {
+		t.Fatal(err)
+	}
+	// Prior pick qualifies both Alice and Bob for Pick'em reminders.
+	for _, email := range []string{"alice@example.com", "bob@example.com"} {
+		if err := svc.store.SetPickem(email, "prior-game", "PIT", wedNight.Add(-48*time.Hour).UTC()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Stage 1: Wednesday night (within 24h of TNF) notifies both Alice and Bob once.
+	svc.evalPickemReminders(svc.store.Snapshot(), wedNight.UTC())
+	if got := svc.notifyQueue.Depth(); got != 2 {
+		t.Fatalf("pre-Thursday queue depth = %d, want 2", got)
+	}
+	aliceEarlyKey := keyPickemRemind(strconv.Itoa(svc.cfg.Season), 1, "alice@example.com")
+	earlyOutbox := svc.store.Snapshot().NotificationOutbox[aliceEarlyKey]
+	earlyFlat := strings.Join(strings.Fields(earlyOutbox.Message.Text), " ")
+	if !strings.Contains(earlyFlat, "1 early game on your week-1 slate kicks off within 24 hours (4 total games still unpicked this week).") {
+		t.Fatalf("pre-Thursday email should mention early opener and total remaining weekly games, got:\n%s", earlyOutbox.Message.Text)
+	}
+
+	// Thursday morning: second tick must not duplicate Stage 1.
+	thuMorning := time.Date(2026, 9, 10, 10, 0, 0, 0, loc)
+	svc.evalPickemReminders(svc.store.Snapshot(), thuMorning.UTC())
+	if got := svc.notifyQueue.Depth(); got != 2 {
+		t.Fatalf("duplicate pre-Thursday queue depth = %d, want still 2", got)
+	}
+
+	// Bob completes his weekend picks on Friday; Alice leaves Sun/Mon unpicked.
+	friNoon := time.Date(2026, 9, 11, 12, 0, 0, 0, loc)
+	for _, id := range []string{"sun1", "sun2", "mon"} {
+		if err := svc.store.SetPickem("bob@example.com", id, "HOME", friNoon.UTC()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Saturday 1:00 PM ET (before 6:00 PM ET): Saturday-evening reminder must wait.
+	satAfternoon := time.Date(2026, 9, 12, 13, 0, 0, 0, loc)
+	svc.evalPickemReminders(svc.store.Snapshot(), satAfternoon.UTC())
+	if got := svc.notifyQueue.Depth(); got != 2 {
+		t.Fatalf("Saturday 1pm queue depth = %d, want still 2 (waits for Saturday evening)", got)
+	}
+
+	// Saturday 6:05 PM ET: Alice gets the Saturday-evening reminder; Bob stays silent.
+	satEvening := time.Date(2026, 9, 12, 18, 5, 0, 0, loc)
+	svc.evalPickemReminders(svc.store.Snapshot(), satEvening.UTC())
+	if got := svc.notifyQueue.Depth(); got != 3 {
+		t.Fatalf("Saturday evening queue depth = %d, want 3 (only Alice)", got)
+	}
+	aliceSatKey := keyPickemRemindStage(strconv.Itoa(svc.cfg.Season), 1, "sat", "alice@example.com")
+	satOutbox, ok := svc.store.Snapshot().NotificationOutbox[aliceSatKey]
+	if !ok {
+		t.Fatalf("missing Saturday-evening outbox entry %q", aliceSatKey)
+	}
+	if !strings.Contains(satOutbox.Message.Subject, "3 games left for Sunday") {
+		t.Fatalf("Saturday-evening subject = %q, want 3 games left for Sunday", satOutbox.Message.Subject)
+	}
+	if !strings.Contains(satOutbox.Message.Text, "LOCK IN YOUR SUNDAY SLATE.") {
+		t.Fatalf("Saturday-evening text missing headline, got:\n%s", satOutbox.Message.Text)
+	}
+	bobSatKey := keyPickemRemindStage(strconv.Itoa(svc.cfg.Season), 1, "sat", "bob@example.com")
+	if _, exists := svc.store.Snapshot().SentLog[bobSatKey]; exists {
+		t.Fatalf("Bob already picked all weekend games and must not receive %q", bobSatKey)
+	}
+
+	// Sunday morning: Alice must not receive a duplicate Stage 2 reminder.
+	sunMorning := time.Date(2026, 9, 13, 10, 0, 0, 0, loc)
+	svc.evalPickemReminders(svc.store.Snapshot(), sunMorning.UTC())
+	if got := svc.notifyQueue.Depth(); got != 3 {
+		t.Fatalf("duplicate Saturday-evening queue depth = %d, want still 3", got)
 	}
 }

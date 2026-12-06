@@ -58,9 +58,8 @@ func (s *Service) lockerWeekRecapBody(state PersistedState, week ScheduleWeek) s
 	for _, award := range s.awardsForWeek(state, week) {
 		holder := name(award.TeamID)
 		if award.Kind == weeklyAwardPickem && award.Email != "" {
-			if member, ok := memberByEmail(state.Members, award.Email); ok && strings.TrimSpace(member.Name) != "" {
-				holder = strings.TrimSpace(member.Name)
-			}
+			member, _ := memberByEmail(state.Members, award.Email)
+			holder = s.pickemDisplayName(member, award.Email)
 		}
 		detail := award.Detail
 		if at := strings.Index(detail, " · "); at >= 0 {

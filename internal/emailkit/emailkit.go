@@ -27,7 +27,7 @@ const (
 	ColorInk    = "#F7F4EA" // headlines, values
 	ColorBody   = "#C2CAE1" // body text
 	ColorMuted  = "#8995B8" // mono labels
-	ColorFaint  = "#5C6690" // footer joke
+	ColorFaint  = "#8995B8" // footer text
 
 	CardWidth = 600
 
@@ -127,7 +127,7 @@ func renderHTML(shell Shell, blocks []Block) string {
 	b.WriteString(escapeHTML(shell.Wordmark))
 	b.WriteString(`</title>
 </head>
-<body style="margin:0; padding:0; background-color:`)
+<body style="margin:0; padding:0; overflow-wrap:anywhere; word-break:break-word; background-color:`)
 	b.WriteString(ColorGround)
 	b.WriteString(`;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; background-color:`)
@@ -135,11 +135,7 @@ func renderHTML(shell Shell, blocks []Block) string {
 	b.WriteString(`; margin:0; padding:0;">
 <tr>
 <td align="center" style="padding:32px 16px;">
-<table role="presentation" width="`)
-	b.WriteString(strconv.Itoa(CardWidth))
-	b.WriteString(`" cellpadding="0" cellspacing="0" border="0" style="width:`)
-	b.WriteString(strconv.Itoa(CardWidth))
-	b.WriteString(`px; max-width:`)
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%; max-width:`)
 	b.WriteString(strconv.Itoa(CardWidth))
 	b.WriteString(`px; background-color:`)
 	b.WriteString(ColorCard)
@@ -213,14 +209,14 @@ func renderHTML(shell Shell, blocks []Block) string {
 	b.WriteString(ColorFaint)
 	b.WriteString(`; font-family:`)
 	b.WriteString(FontMono)
-	b.WriteString(`; font-size:10px; letter-spacing:0.04em; text-transform:uppercase; margin-top:10px;">`)
+	b.WriteString(`; font-size:11px; letter-spacing:0.04em; text-transform:uppercase; margin-top:10px;">`)
 	b.WriteString(escapeHTML(shell.FooterJoke))
 	b.WriteString(`</div>
 <div style="color:`)
 	b.WriteString(ColorFaint)
 	b.WriteString(`; font-family:`)
 	b.WriteString(FontMono)
-	b.WriteString(`; font-size:10px; letter-spacing:0.04em; margin-top:6px;">`)
+	b.WriteString(`; font-size:11px; letter-spacing:0.04em; margin-top:6px;">`)
 	b.WriteString(escapeHTML(shell.PrefLine))
 	b.WriteString(` Manage: `)
 	// finding nit 9: only an http(s) PrefURL becomes a link; any other

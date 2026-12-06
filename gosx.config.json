@@ -1,0 +1,16 @@
+{
+  "build": {
+    "prerender": {
+      "enabled": false
+    },
+    "runtime": {
+      "sourceMaps": false,
+      "exclude": [
+        "scene3d",
+        "video",
+        "payments",
+        "relay"
+      ]
+    }
+  }
+}

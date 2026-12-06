@@ -260,6 +260,9 @@ func runContextualHelpBrowserJourney(t *testing.T, width, height int64) {
 	assertContextualLocation(t, ctx, child.URL, "/team?week=1#lineup")
 
 	signInBrowserSeat(t, ctx, child, bot, "/matchups?week=1", width, height)
+	if err := chromedp.Run(ctx, chromedp.Click(".matchup-status-details summary", chromedp.ByQuery, chromedp.NodeVisible)); err != nil {
+		t.Fatalf("open Matchups scoring details at %dx%d: %v", width, height, err)
+	}
 	if err := chromedp.Run(ctx, chromedp.WaitVisible(".matchup-status-line__projection-help", chromedp.ByQuery)); err != nil {
 		t.Fatalf("Matchups projection-help link did not render at %dx%d: %v", width, height, err)
 	}

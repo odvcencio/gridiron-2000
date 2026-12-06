@@ -129,6 +129,14 @@ func SnapshotFromBoxScores(week int, kickoff time.Time, boxes ...fantasy.BoxScor
 }
 
 func addBoxToSnapshot(out *Snapshot, game Game, box fantasy.BoxScore, at time.Time) {
+	possession, possessionKnown := "", false
+	if box.InProgress {
+		possession, possessionKnown = ExtractPossession(box.Raw)
+	}
+	addBoxToSnapshotWithPossession(out, game, box, at, possession, possessionKnown)
+}
+
+func addBoxToSnapshotWithPossession(out *Snapshot, game Game, box fantasy.BoxScore, at time.Time, possession string, possessionKnown bool) {
 	week := out.Weeks[game.Week]
 	if week.DST == nil {
 		week.DST = map[string]DSTLine{}
@@ -148,13 +156,8 @@ func addBoxToSnapshot(out *Snapshot, game Game, box fantasy.BoxScore, at time.Ti
 		week.DST[NormalizeTeam(team)] = DSTLine{Stats: stats, Final: box.Final}
 	}
 	out.Weeks[game.Week] = week
-	// Possession only appears while the game is live (GC-2b): a pre-game
-	// or final box's raw payload is never even consulted, so a stale or
-	// coincidentally-shaped field there can never leak a fabricated
-	// possession onto a game that has not started or has already ended.
-	possession, possessionKnown := "", false
-	if box.InProgress {
-		possession, possessionKnown = ExtractPossession(box.Raw)
+	if !box.InProgress {
+		possession, possessionKnown = "", false
 	}
 	out.Games[game.ID] = GameState{ID: game.ID, Tank01ID: box.GameID, Week: game.Week, Away: NormalizeTeam(box.Away), Home: NormalizeTeam(box.Home),
 		Period: box.Period, Clock: box.Clock, AwayPoints: box.AwayPoints, HomePoints: box.HomePoints, ScoresPresent: box.ScoresPresent, Final: box.Final, BoxFinal: box.Final, InProgress: box.InProgress, Kickoff: game.Kickoff, FetchedAt: at,

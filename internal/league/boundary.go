@@ -86,20 +86,128 @@ func (s *Service) boundaryDigestForState(state PersistedState, now time.Time, bl
 	return strings.Join(parts, "|")
 }
 
+type cachedDropClear struct {
+	at       time.Time
+	clears   time.Time
+	autoDrop bool
+}
+
+func buildCachedDropClears(state PersistedState, cfg Config) []cachedDropClear {
+	owner := rosterOwner(currentRosters(state))
+	type playerDrop struct {
+		at     time.Time
+		origin string
+	}
+	droppedPlayers := make(map[string]playerDrop)
+	for _, txn := range state.Transactions {
+		if !isFreeAgencyDrop(txn) {
+			continue
+		}
+		for _, drop := range txn.Drops {
+			if drop.PlayerID == "" || owner[drop.PlayerID] != "" {
+				continue
+			}
+			if previous, found := droppedPlayers[drop.PlayerID]; !found || txn.At.After(previous.at) {
+				droppedPlayers[drop.PlayerID] = playerDrop{at: txn.At, origin: txn.Type}
+			}
+		}
+	}
+	if len(droppedPlayers) == 0 {
+		return nil
+	}
+	out := make([]cachedDropClear, 0, len(droppedPlayers))
+	for _, drop := range droppedPlayers {
+		isAuto := drop.origin == "auto-drop"
+		var cl time.Time
+		if !isAuto {
+			cl = clearsAt(cfg, drop.at)
+		}
+		out = append(out, cachedDropClear{at: drop.at, clears: cl, autoDrop: isAuto})
+	}
+	return out
+}
+
+func evalCachedDropClears(drops []cachedDropClear, cfg Config, games []GameInfo, now time.Time) string {
+	crossed := 0
+	for _, drop := range drops {
+		cl := drop.clears
+		if drop.autoDrop {
+			cl = deferredClearsAt(cfg, games, drop.at)
+		}
+		if !now.Before(cl) {
+			crossed++
+		}
+	}
+	return fmt.Sprintf("waiver:%d", crossed)
+}
+
 // waiverGameWeekBoundaryDigest announces the clock-only release of kickoff
 // waivers, so open Players and Team pages offer immediate adds at the clear
 // run even when the week has no claims to process.
 func waiverGameWeekBoundaryDigest(cfg Config, games []GameInfo, now time.Time) string {
-	weeks := make(map[int]bool)
-	for _, game := range games {
-		weeks[game.Week] = true
+	if len(games) == 0 {
+		return "waiver-weeks:0"
 	}
+	type weekSummary struct {
+		seen      bool
+		allFinal  bool
+		lastFinal time.Time
+	}
+	var byWeek [32]weekSummary
+	var overflow map[int]weekSummary
+	for _, game := range games {
+		if game.Week <= 0 {
+			continue
+		}
+		if game.Week < len(byWeek) {
+			ws := byWeek[game.Week]
+			if !ws.seen {
+				ws.seen = true
+				ws.allFinal = true
+			}
+			if !game.Final {
+				ws.allFinal = false
+			} else if end := gameFinalAt(game); end.After(ws.lastFinal) {
+				ws.lastFinal = end
+			}
+			byWeek[game.Week] = ws
+			continue
+		}
+		if overflow == nil {
+			overflow = make(map[int]weekSummary)
+		}
+		ws := overflow[game.Week]
+		if !ws.seen {
+			ws.seen = true
+			ws.allFinal = true
+		}
+		if !game.Final {
+			ws.allFinal = false
+		} else if end := gameFinalAt(game); end.After(ws.lastFinal) {
+			ws.lastFinal = end
+		}
+		overflow[game.Week] = ws
+	}
+	hour, minute, loc := waiverProcessClock(cfg)
 	cleared := 0
-	for week := range weeks {
-		clears, allFinal := gameWeekWaiverClear(cfg, games, week)
-		if allFinal && !clears.IsZero() && !now.Before(clears) {
+	checkSummary := func(ws weekSummary) {
+		if !ws.seen || !ws.allFinal || ws.lastFinal.IsZero() {
+			return
+		}
+		local := ws.lastFinal.In(loc)
+		clears := time.Date(local.Year(), local.Month(), local.Day(), hour, minute, 0, 0, loc)
+		if !clears.After(ws.lastFinal) {
+			clears = clears.AddDate(0, 0, 1)
+		}
+		if !now.Before(clears) {
 			cleared++
 		}
+	}
+	for i := 1; i < len(byWeek); i++ {
+		checkSummary(byWeek[i])
+	}
+	for _, ws := range overflow {
+		checkSummary(ws)
 	}
 	return fmt.Sprintf("waiver-weeks:%d", cleared)
 }

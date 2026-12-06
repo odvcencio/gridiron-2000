@@ -113,8 +113,8 @@ func playersFragmentURL(request *http.Request, kind string) string {
 
 // playersNoticeSummary (item 4, wave-7 re-audit — yew) counts how many of
 // the masthead's own conditional notices actually render, and names the
-// FIRST one true, in the exact source order page.gsx's own notice-stack
-// tests each condition in. Neither number nor name is used for anything
+// highest-priority one true. Errors take precedence over success notices so
+// they cannot be hidden in the mobile disclosure. Neither number nor name is used for anything
 // but display: page.gsx still owns every condition and every notice's own
 // markup, unchanged; this only lets it decide, per notice, whether that
 // notice belongs in the always-visible first slot or the phone-only
@@ -136,13 +136,13 @@ func playersNoticeSummary(data map[string]any) (count int, firstKind string) {
 	hasNotice, _ := data["has_notice"].(bool)
 	hasPlayersError, _ := data["has_players_error"].(bool)
 
-	// Order matches page.gsx's own notice-stack, top to bottom.
+	// A rejected move must remain visible even alongside a success notice.
 	conditions := []struct {
 		kind string
 		on   bool
 	}{
-		{"flash", hasNotice},
 		{"error", hasPlayersError},
+		{"flash", hasNotice},
 		{"demo", viewerDemo},
 		{"public_entry", !poolUnavailable && !canEdit},
 		{"fa_closed", !poolUnavailable && !freeAgencyOpen},

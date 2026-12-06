@@ -28,7 +28,7 @@ type NotificationRowProps struct {
 
 func NotificationRow(props NotificationRowProps) Node {
 	return <fieldset class="notification-preference" id={"notify-" + props.Category} data-notification-category={props.Category}>
-		<TextBlock as="legend" font="400 18px Archivo Black" lineHeight={20} maxLines={2} overflow="ellipsis" text={props.Label} />
+		<TextBlock as="legend" font="400 18px Archivo Black" lineHeight={20} text={props.Label} />
 		<div class="notification-preference__body">
 			<div>
 				<p>{props.Description}</p>
@@ -64,13 +64,13 @@ func NotificationRow(props NotificationRowProps) Node {
 			<TextBlock as="span" class="notification-preference__state" font="600 13px IBM Plex Mono" lineHeight={18} maxLines={2} overflow="ellipsis" text="Current state: ON" />
 		</If>
 		<If cond={props.OnAndNoTransport}>
-			<TextBlock as="span" class="notification-preference__state" font="600 13px IBM Plex Mono" lineHeight={18} maxLines={2} overflow="ellipsis" text="On · sends once email is set up" />
+			<TextBlock as="span" class="notification-preference__state" font="600 13px IBM Plex Mono" lineHeight={18} maxLines={2} overflow="ellipsis" text="On · email unavailable" />
 		</If>
 		<If cond={props.OffAndReady}>
 			<TextBlock as="span" class="notification-preference__state" font="600 13px IBM Plex Mono" lineHeight={18} maxLines={2} overflow="ellipsis" text="Current state: OFF" />
 		</If>
 		<If cond={props.OffAndNoTransport}>
-			<TextBlock as="span" class="notification-preference__state" font="600 13px IBM Plex Mono" lineHeight={18} maxLines={2} overflow="ellipsis" text="Off · will not send, even after email is set up" />
+			<TextBlock as="span" class="notification-preference__state" font="600 13px IBM Plex Mono" lineHeight={18} maxLines={2} overflow="ellipsis" text="Off · no notifications while off" />
 		</If>
 	</fieldset>
 }
@@ -86,7 +86,7 @@ func Page() Node {
 				<h1>Notification settings</h1>
 				<If cond={data.has_email && data.delivery_ready}>
 					<p class="notification-settings-account">
-						Delivering to <strong>{data.email}</strong>
+							Email address: <strong>{data.email}</strong>
 					</p>
 				</If>
 				<If cond={data.has_email && data.delivery_ready == false}>
@@ -98,18 +98,19 @@ func Page() Node {
 			<div class="draft-clock-panel notification-settings-summary">
 				<span>Delivery status</span>
 				<strong class="mono notification-settings-summary__status">
-					<If cond={data.delivery_ready}>EMAIL READY</If>
+						<If cond={data.delivery_ready}>EMAIL CONFIGURED</If>
 					<If cond={data.delivery_ready == false}>EMAIL NOT CONFIGURED</If>
 				</strong>
 				<div class="draft-clock-meta">
 					<span>{data.live_category_count} LIVE CATEGORIES</span>
-					<span>EMAIL ONLY // SMS NOT SUPPORTED</span>
+					<If cond={data.push_available}><span>EMAIL AND DEVICE PUSH // SMS NOT SUPPORTED</span></If>
+					<If cond={data.push_available == false}><span>EMAIL // SMS NOT SUPPORTED</span></If>
 				</div>
 			</div>
 		</section>
 
 		<div class="notice-stack">
-			<TextBlock as="p" class="notification-settings-delivery" font="400 15px Plus Jakarta Sans" lineHeight={22} maxLines={2} overflow="ellipsis" role="status" text={data.delivery_message} />
+			<TextBlock as="p" class="notification-settings-delivery" font="400 15px Plus Jakarta Sans" lineHeight={22} role="status" text={data.delivery_message} />
 			<If cond={data.delivery_ready == false}>
 				<p class="notification-settings-ask">
 					<a href="/locker" data-gosx-link>Ask the commissioner to turn on email</a>
@@ -145,7 +146,7 @@ func Page() Node {
 				Comfortable keeps every number and label at an easy-to-read size. Compact shrinks data text to fit more rows on screen, for a manager who wants the old dense view back.
 			</p>
 			<fieldset class="notification-preference" data-notification-category="density">
-				<TextBlock as="legend" font="400 18px Archivo Black" lineHeight={20} maxLines={2} overflow="ellipsis" text="Data text size" />
+				<TextBlock as="legend" font="400 18px Archivo Black" lineHeight={20} text="Data text size" />
 				<div class="notification-preference__body">
 					<div>
 						<p>Comfortable is the default across every page. Compact applies everywhere until you switch back.</p>
@@ -181,11 +182,11 @@ func Page() Node {
 				<span class="mono notification-settings-count">{data.live_category_count} AVAILABLE NOW</span>
 			</div>
 			<p class="notification-settings-note">
-				Turn a category on or off with a native form. The server checks your signed-in identity and accepts only the categories listed here.
+				Choose which updates you want to receive by email and on your enabled devices.
 			</p>
 			<If cond={data.delivery_ready == false}>
 				<p class="notification-settings-note">
-					Email delivery is not configured on this league; these preferences apply once it is.
+					Email delivery is not configured; these settings still apply to enabled devices.
 				</p>
 			</If>
 			{/* Web push for this device (internal/league/push.go): rendered only

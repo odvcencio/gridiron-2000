@@ -18,7 +18,7 @@ package players
 // notice_count/notice_first_kind (page.server.go's own
 // playersNoticeSummary) let the notice stack below show exactly ONE
 // notice unconditionally (whichever fires first, in the same priority
-// order this page already used before this item) plus, only once a
+// priority order, with errors first) plus, only once a
 // SECOND notice also fires, a phone-only <details> collecting the rest
 // behind "N notices" — public/styles.css hides that details element's
 // own summary/collapse behavior above the phone breakpoint, so a wide
@@ -30,7 +30,7 @@ package players
 // comment for why a single shared <Each> (the pattern app/wire/page.gsx's
 // simpler, uniform overflow list already uses) does not fit here.
 func Page() Node {
-	return <main class="page board-page" id="main-content" data-gosx-revalidate-interval="4s" data-gosx-revalidate-src="/api/league/version">
+	return <main class="page board-page" id="main-content">
 		<section class="draft-masthead">
 			<div class="draft-masthead__copy">
 				{/* Decision 2 (J1 F28, wave E): the eyebrow used to repeat the
@@ -101,10 +101,10 @@ func Page() Node {
 		</section>
 		<div class="notice-stack">
 			<If cond={data.has_notice && (data.notice_count < 2 || data.notice_first_kind == "flash")}>
-				<p class="flash-message">{data.notice}</p>
+				<p class="flash-message" role="status">{data.notice}</p>
 			</If>
 			<If cond={data.has_players_error && (data.notice_count < 2 || data.notice_first_kind == "error")}>
-				<p class="error-message">
+				<p class="error-message" role="alert">
 					{data.players_error}
 					<a class="access-link" href="/help/players-free-agents-waivers-and-faab?field=validation" data-gosx-link>Why was this rejected? →</a>
 				</p>
@@ -156,12 +156,12 @@ func Page() Node {
 			</If>
 			<If cond={data.notice_count >= 2}>
 				<details class="notice-stack__more">
-					<summary class="notice-stack__more-summary">{data.notice_count} notices</summary>
+					<summary class="notice-stack__more-summary">More notices</summary>
 					<If cond={data.has_notice && data.notice_first_kind != "flash"}>
-						<p class="flash-message">{data.notice}</p>
+						<p class="flash-message" role="status">{data.notice}</p>
 					</If>
 					<If cond={data.has_players_error && data.notice_first_kind != "error"}>
-						<p class="error-message">
+						<p class="error-message" role="alert">
 							{data.players_error}
 							<a class="access-link" href="/help/players-free-agents-waivers-and-faab?field=validation" data-gosx-link>Why was this rejected? →</a>
 						</p>
@@ -661,11 +661,11 @@ func PlayerPoolRegion() Node {
 		<a class="access-link pool-back-to-top" href="#pool-search">↑ Back to search and filters</a>
 		<nav class="pool-pagination" aria-label="Player pool pages">
 			<If cond={data.pool_has_previous}>
-				<a class="filter-button" href={data.pool_previous_href} data-gosx-link rel="prev">← Previous</a>
+				<a class="filter-button" href={data.pool_previous_href} data-gosx-link data-gosx-prefetch="intent" rel="prev">← Previous</a>
 			</If>
 			<span class="mono">Page {data.pool_page} / {data.pool_pages}</span>
 			<If cond={data.pool_has_next}>
-				<a class="filter-button" href={data.pool_next_href} data-gosx-link rel="next">Next →</a>
+				<a class="filter-button" href={data.pool_next_href} data-gosx-link data-gosx-prefetch="intent" rel="next">Next →</a>
 			</If>
 		</nav>
 	</section>

@@ -206,13 +206,16 @@ func (s *Service) PushSettingsView(r *http.Request) PushSettingsView {
 }
 
 // pushURLForCategory is the page a tap opens for a category.
-func pushURLForCategory(category string) string {
+func pushURLForNotification(category, key string) string {
 	switch category {
 	case categoryPickem:
 		return "/pickem"
 	case categoryLineups:
 		return "/team"
 	case categoryTransactions:
+		if strings.HasPrefix(key, "trade") {
+			return "/trades"
+		}
 		return "/players"
 	case categoryWeeklyRecap:
 		return "/matchups"
@@ -245,9 +248,12 @@ func (s *Service) pushNotify(email string, rn renderedNotification, url string) 
 	if len(devices) == 0 {
 		return
 	}
-	body := rn.Text
-	if at := strings.IndexByte(body, '\n'); at >= 0 {
-		body = body[:at]
+	// The shared email begins with league identity, signal, and headline.
+	// Its next section is the useful message; use the subject as a fallback.
+	body := rn.Subject
+	sections := strings.Split(rn.Text, "\n\n")
+	if len(sections) >= 4 && strings.TrimSpace(sections[3]) != "" {
+		body = strings.Join(strings.Fields(sections[3]), " ")
 	}
 	payload := PushPayload{Title: rn.Subject, Body: truncateRunes(strings.TrimSpace(body), pushBodyMaxRunes), URL: url, Category: rn.Category, Key: rn.Key}
 	for _, sub := range devices {

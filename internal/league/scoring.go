@@ -94,121 +94,123 @@ type ScoringRule struct {
 }
 
 // defaultScoringRules returns the league's stock scoring settings in their
-// display order. A commissioner may override any Points value; see
-// Store.SetScoringValue. Scoring locks once the season starts.
+// display order. Callers must treat the returned slice as read-only; a
+// commissioner overrides values via Store.SetScoringValue.
 func defaultScoringRules() []ScoringRule {
-	return []ScoringRule{
-		{Group: "PASSING", Key: "passYards", Label: "Passing yards (per yard)", Points: 0.04},
-		{Group: "PASSING", Key: "passTD", Label: "Passing TD", Points: 4},
-		{Group: "PASSING", Key: "passInt", Label: "Interception thrown", Points: -2},
-		{Group: "RUSHING", Key: "rushYards", Label: "Rushing yards (per yard)", Points: 0.1},
-		{Group: "RUSHING", Key: "rushTD", Label: "Rushing TD", Points: 6},
-		{Group: "RECEIVING", Key: "reception", Label: "Reception", Points: 0.5},
-		{Group: "RECEIVING", Key: "recYards", Label: "Receiving yards (per yard)", Points: 0.1},
-		{Group: "RECEIVING", Key: "recTD", Label: "Receiving TD", Points: 6},
-		{Group: "MISC", Key: "fumbleLost", Label: "Fumble lost", Points: -2},
-		// Both Tank01's player groups and the nflverse weekly mirror can
-		// report player-level passing, rushing, and receiving two-point
-		// conversions. Sum the three types into this one scoring rule.
-		{Group: "MISC", Key: "twoPt", Label: "Two-point conversion", Points: 2},
-		{Group: "MISC", Key: "returnTD", Label: "Kick or punt return TD", Points: 6},
-		// KICKING (WP-R2). Fed from the openstats weekly player ledger's
-		// fg_made/fg_missed/pat_made columns (main.go's
-		// leagueWeekStatsSource).
-		//
-		// 2026-09-09 audit correction. This note used to say that nothing
-		// else "is available to feed" a distance band or a missed extra
-		// point. That was backwards: the mirrored ledger carries
-		// fg_made_0_19 through fg_made_60_, the matching fg_missed_*
-		// bands, and pat_missed. What is absent is a RULE for them to
-		// feed. Whether a 52-yard field goal should outscore a 22-yard one
-		// is a commissioner's decision, not a data limit — the same shape
-		// the DEFENSE group had until the owner decided it (see below).
-		{Group: "KICKING", Key: "fgMade", Label: "Field goal made", Points: 3},
-		{Group: "KICKING", Key: "fgMissed", Label: "Field goal missed", Points: -1},
-		{Group: "KICKING", Key: "xpMade", Label: "Extra point made", Points: 1},
-		// DEFENSE. The event rules feed from the openstats team-stats
-		// mirror's def_* columns; dstFumbleRec counts opponent-fumble
-		// recoveries only (fumble_recovery_own is not a defensive scoring
-		// event). See main.go's dstWeekStatLines.
-		//
-		// 2026-09-09 (owner decision). This group carried six rules while
-		// PUNTING carried seven, and the difference was never a judgement
-		// about the game — it was where the plumbing stopped. WP-R2 gave
-		// punting a full play-by-play pass and gave defense five columns
-		// out of the twenty-odd the same mirrored file already held. The
-		// visible cost was the shutout: a single all-or-nothing 10 meant a
-		// defense that held an opponent to 3 points scored nothing at all
-		// for it, which is exactly what the owner saw in week 1.
-		//
-		// dstBlockedKick sums the three separately reported block columns
-		// (punt, PAT, FG) into one rule — see TeamWeekStat's own comment.
-		// dstSpecialTeamsTD credits the D/ST unit for a return score; the
-		// MISC returnTD rule credits the returner, and a league that
-		// rosters both collects both, which is the conventional treatment.
-		{Group: "DEFENSE", Key: "dstSack", Label: "Sack", Points: 1},
-		{Group: "DEFENSE", Key: "dstInt", Label: "Interception", Points: 2},
-		{Group: "DEFENSE", Key: "dstFumbleRec", Label: "Fumble recovery", Points: 2},
-		{Group: "DEFENSE", Key: "dstForcedFumble", Label: "Forced fumble", Points: 1},
-		{Group: "DEFENSE", Key: "dstTD", Label: "Defensive TD", Points: 6},
-		{Group: "DEFENSE", Key: "dstSafety", Label: "Safety", Points: 2},
-		{Group: "DEFENSE", Key: "dstBlockedKick", Label: "Blocked kick (punt, PAT, or FG)", Points: 2},
-		{Group: "DEFENSE", Key: "dstTwoPtReturn", Label: "Defensive two-point return", Points: 2},
-		{Group: "DEFENSE", Key: "dstSpecialTeamsTD", Label: "Special-teams TD", Points: 6},
-		// POINTS ALLOWED and YARDS ALLOWED are ladders, not per-event
-		// rules, so each band is its own rule whose stat line carries a
-		// 1 for the band the game landed in and nothing for the rest.
-		// That shape is deliberate: it needs no new scoring engine (a
-		// band scores exactly like any other stat, value times points),
-		// it renders as ordinary rows on the Scoring Settings page, and
-		// every band stays independently commissioner-tunable under the
-		// same -25..25 clamp as every other rule.
-		//
-		// Both ladders score only once a game is FINAL — dstPointsAllowed
-		// bands derive from the schedule's points-allowed under the same
-		// kickoff-plus-five-hours finality rule the schedule adapter uses,
-		// and the live feed's own bands are gated on its final flag. A
-		// defense leading 0-0 in the first quarter has not earned the
-		// shutout band, and an in-progress game can never read as one.
-		{Group: "POINTS ALLOWED", Key: "dstPointsAllowed0", Label: "Shutout (0 points allowed)", Points: 10},
-		{Group: "POINTS ALLOWED", Key: "dstPointsAllowed1", Label: "1-6 points allowed", Points: 7},
-		{Group: "POINTS ALLOWED", Key: "dstPointsAllowed7", Label: "7-13 points allowed", Points: 4},
-		{Group: "POINTS ALLOWED", Key: "dstPointsAllowed14", Label: "14-20 points allowed", Points: 1},
-		{Group: "POINTS ALLOWED", Key: "dstPointsAllowed21", Label: "21-27 points allowed", Points: 0},
-		{Group: "POINTS ALLOWED", Key: "dstPointsAllowed28", Label: "28-34 points allowed", Points: -1},
-		{Group: "POINTS ALLOWED", Key: "dstPointsAllowed35", Label: "35 or more points allowed", Points: -4},
-		{Group: "YARDS ALLOWED", Key: "dstYardsAllowed0", Label: "Under 100 total yards allowed", Points: 5}, // see YardsAllowedRuleKey: a zero figure bands nothing
-		{Group: "YARDS ALLOWED", Key: "dstYardsAllowed100", Label: "100-199 yards allowed", Points: 3},
-		{Group: "YARDS ALLOWED", Key: "dstYardsAllowed200", Label: "200-299 yards allowed", Points: 2},
-		{Group: "YARDS ALLOWED", Key: "dstYardsAllowed300", Label: "300-399 yards allowed", Points: 0},
-		{Group: "YARDS ALLOWED", Key: "dstYardsAllowed400", Label: "400-449 yards allowed", Points: -1},
-		{Group: "YARDS ALLOWED", Key: "dstYardsAllowed450", Label: "450-499 yards allowed", Points: -3},
-		{Group: "YARDS ALLOWED", Key: "dstYardsAllowed500", Label: "500 or more yards allowed", Points: -5},
-		// PUNTING (roster-ops spec section 4.1.2, owner-refined defaults —
-		// these supersede the spec's draft numbers where they differ).
-		// Commissioner-tunable like every group above, same -25..25 clamp
-		// (Store.SetScoringValue).
-		//
-		// Individual Tank01 punt plays feed live scoring. The nflverse
-		// play-by-play mirror also feeds these rules for games without a
-		// saved complete final box.
-		// puntIn20 and puntTouchback feed from either source. When the
-		// play-by-play mirror has no data for a given week (not yet synced,
-		// or the season predates it), every punter that week degrades to
-		// the openstats weekly ledger's box-score aggregates
-		// (main.go's addPuntingStatsFromBoxScore): puntYards, coffinCorner,
-		// and puntDownedInside5 have no aggregate equivalent and stay at
-		// the same honest zero this dormant rule used before WP-R2; one log
-		// line records the degradation, never a crash, never a fabricated
-		// event.
-		{Group: "PUNTING", Key: "puntYards", Label: "Punting yards, 40+ yard punts only (per yard)", Points: 0.02},
-		{Group: "PUNTING", Key: "puntIn20", Label: "Punt downed inside the 20", Points: 1.5},
-		{Group: "PUNTING", Key: "coffinCorner", Label: "Coffin corner (out-of-bounds inside the 10)", Points: 1},
-		{Group: "PUNTING", Key: "puntDownedInside5", Label: "Punt downed inside the 5", Points: 2},
-		{Group: "PUNTING", Key: "puntLong50", Label: "Punt 50+ yards (each)", Points: 1},
-		{Group: "PUNTING", Key: "puntTouchback", Label: "Punt touchback", Points: -0.5},
-		{Group: "PUNTING", Key: "puntBlocked", Label: "Punt blocked", Points: -2},
-	}
+	return stockScoringRules
+}
+
+var stockScoringRules = []ScoringRule{
+	{Group: "PASSING", Key: "passYards", Label: "Passing yards (per yard)", Points: 0.04},
+	{Group: "PASSING", Key: "passTD", Label: "Passing TD", Points: 4},
+	{Group: "PASSING", Key: "passInt", Label: "Interception thrown", Points: -2},
+	{Group: "RUSHING", Key: "rushYards", Label: "Rushing yards (per yard)", Points: 0.1},
+	{Group: "RUSHING", Key: "rushTD", Label: "Rushing TD", Points: 6},
+	{Group: "RECEIVING", Key: "reception", Label: "Reception", Points: 0.5},
+	{Group: "RECEIVING", Key: "recYards", Label: "Receiving yards (per yard)", Points: 0.1},
+	{Group: "RECEIVING", Key: "recTD", Label: "Receiving TD", Points: 6},
+	{Group: "MISC", Key: "fumbleLost", Label: "Fumble lost", Points: -2},
+	// Both Tank01's player groups and the nflverse weekly mirror can
+	// report player-level passing, rushing, and receiving two-point
+	// conversions. Sum the three types into this one scoring rule.
+	{Group: "MISC", Key: "twoPt", Label: "Two-point conversion", Points: 2},
+	{Group: "MISC", Key: "returnTD", Label: "Kick or punt return TD", Points: 6},
+	// KICKING (WP-R2). Fed from the openstats weekly player ledger's
+	// fg_made/fg_missed/pat_made columns (main.go's
+	// leagueWeekStatsSource).
+	//
+	// 2026-09-09 audit correction. This note used to say that nothing
+	// else "is available to feed" a distance band or a missed extra
+	// point. That was backwards: the mirrored ledger carries
+	// fg_made_0_19 through fg_made_60_, the matching fg_missed_*
+	// bands, and pat_missed. What is absent is a RULE for them to
+	// feed. Whether a 52-yard field goal should outscore a 22-yard one
+	// is a commissioner's decision, not a data limit — the same shape
+	// the DEFENSE group had until the owner decided it (see below).
+	{Group: "KICKING", Key: "fgMade", Label: "Field goal made", Points: 3},
+	{Group: "KICKING", Key: "fgMissed", Label: "Field goal missed", Points: -1},
+	{Group: "KICKING", Key: "xpMade", Label: "Extra point made", Points: 1},
+	// DEFENSE. The event rules feed from the openstats team-stats
+	// mirror's def_* columns; dstFumbleRec counts opponent-fumble
+	// recoveries only (fumble_recovery_own is not a defensive scoring
+	// event). See main.go's dstWeekStatLines.
+	//
+	// 2026-09-09 (owner decision). This group carried six rules while
+	// PUNTING carried seven, and the difference was never a judgement
+	// about the game — it was where the plumbing stopped. WP-R2 gave
+	// punting a full play-by-play pass and gave defense five columns
+	// out of the twenty-odd the same mirrored file already held. The
+	// visible cost was the shutout: a single all-or-nothing 10 meant a
+	// defense that held an opponent to 3 points scored nothing at all
+	// for it, which is exactly what the owner saw in week 1.
+	//
+	// dstBlockedKick sums the three separately reported block columns
+	// (punt, PAT, FG) into one rule — see TeamWeekStat's own comment.
+	// dstSpecialTeamsTD credits the D/ST unit for a return score; the
+	// MISC returnTD rule credits the returner, and a league that
+	// rosters both collects both, which is the conventional treatment.
+	{Group: "DEFENSE", Key: "dstSack", Label: "Sack", Points: 1},
+	{Group: "DEFENSE", Key: "dstInt", Label: "Interception", Points: 2},
+	{Group: "DEFENSE", Key: "dstFumbleRec", Label: "Fumble recovery", Points: 2},
+	{Group: "DEFENSE", Key: "dstForcedFumble", Label: "Forced fumble", Points: 1},
+	{Group: "DEFENSE", Key: "dstTD", Label: "Defensive TD", Points: 6},
+	{Group: "DEFENSE", Key: "dstSafety", Label: "Safety", Points: 2},
+	{Group: "DEFENSE", Key: "dstBlockedKick", Label: "Blocked kick (punt, PAT, or FG)", Points: 2},
+	{Group: "DEFENSE", Key: "dstTwoPtReturn", Label: "Defensive two-point return", Points: 2},
+	{Group: "DEFENSE", Key: "dstSpecialTeamsTD", Label: "Special-teams TD", Points: 6},
+	// POINTS ALLOWED and YARDS ALLOWED are ladders, not per-event
+	// rules, so each band is its own rule whose stat line carries a
+	// 1 for the band the game landed in and nothing for the rest.
+	// That shape is deliberate: it needs no new scoring engine (a
+	// band scores exactly like any other stat, value times points),
+	// it renders as ordinary rows on the Scoring Settings page, and
+	// every band stays independently commissioner-tunable under the
+	// same -25..25 clamp as every other rule.
+	//
+	// Both ladders score only once a game is FINAL — dstPointsAllowed
+	// bands derive from the schedule's points-allowed under the same
+	// kickoff-plus-five-hours finality rule the schedule adapter uses,
+	// and the live feed's own bands are gated on its final flag. A
+	// defense leading 0-0 in the first quarter has not earned the
+	// shutout band, and an in-progress game can never read as one.
+	{Group: "POINTS ALLOWED", Key: "dstPointsAllowed0", Label: "Shutout (0 points allowed)", Points: 10},
+	{Group: "POINTS ALLOWED", Key: "dstPointsAllowed1", Label: "1-6 points allowed", Points: 7},
+	{Group: "POINTS ALLOWED", Key: "dstPointsAllowed7", Label: "7-13 points allowed", Points: 4},
+	{Group: "POINTS ALLOWED", Key: "dstPointsAllowed14", Label: "14-20 points allowed", Points: 1},
+	{Group: "POINTS ALLOWED", Key: "dstPointsAllowed21", Label: "21-27 points allowed", Points: 0},
+	{Group: "POINTS ALLOWED", Key: "dstPointsAllowed28", Label: "28-34 points allowed", Points: -1},
+	{Group: "POINTS ALLOWED", Key: "dstPointsAllowed35", Label: "35 or more points allowed", Points: -4},
+	{Group: "YARDS ALLOWED", Key: "dstYardsAllowed0", Label: "Under 100 total yards allowed", Points: 5}, // see YardsAllowedRuleKey: a zero figure bands nothing
+	{Group: "YARDS ALLOWED", Key: "dstYardsAllowed100", Label: "100-199 yards allowed", Points: 3},
+	{Group: "YARDS ALLOWED", Key: "dstYardsAllowed200", Label: "200-299 yards allowed", Points: 2},
+	{Group: "YARDS ALLOWED", Key: "dstYardsAllowed300", Label: "300-399 yards allowed", Points: 0},
+	{Group: "YARDS ALLOWED", Key: "dstYardsAllowed400", Label: "400-449 yards allowed", Points: -1},
+	{Group: "YARDS ALLOWED", Key: "dstYardsAllowed450", Label: "450-499 yards allowed", Points: -3},
+	{Group: "YARDS ALLOWED", Key: "dstYardsAllowed500", Label: "500 or more yards allowed", Points: -5},
+	// PUNTING (roster-ops spec section 4.1.2, owner-refined defaults —
+	// these supersede the spec's draft numbers where they differ).
+	// Commissioner-tunable like every group above, same -25..25 clamp
+	// (Store.SetScoringValue).
+	//
+	// Individual Tank01 punt plays feed live scoring. The nflverse
+	// play-by-play mirror also feeds these rules for games without a
+	// saved complete final box.
+	// puntIn20 and puntTouchback feed from either source. When the
+	// play-by-play mirror has no data for a given week (not yet synced,
+	// or the season predates it), every punter that week degrades to
+	// the openstats weekly ledger's box-score aggregates
+	// (main.go's addPuntingStatsFromBoxScore): puntYards, coffinCorner,
+	// and puntDownedInside5 have no aggregate equivalent and stay at
+	// the same honest zero this dormant rule used before WP-R2; one log
+	// line records the degradation, never a crash, never a fabricated
+	// event.
+	{Group: "PUNTING", Key: "puntYards", Label: "Punting yards, 40+ yard punts only (per yard)", Points: 0.02},
+	{Group: "PUNTING", Key: "puntIn20", Label: "Punt downed inside the 20", Points: 1.5},
+	{Group: "PUNTING", Key: "coffinCorner", Label: "Coffin corner (out-of-bounds inside the 10)", Points: 1},
+	{Group: "PUNTING", Key: "puntDownedInside5", Label: "Punt downed inside the 5", Points: 2},
+	{Group: "PUNTING", Key: "puntLong50", Label: "Punt 50+ yards (each)", Points: 1},
+	{Group: "PUNTING", Key: "puntTouchback", Label: "Punt touchback", Points: -0.5},
+	{Group: "PUNTING", Key: "puntBlocked", Label: "Punt blocked", Points: -2},
 }
 
 // pointsAllowedBands and yardsAllowedBands are the two ladders, each
@@ -536,7 +538,7 @@ func (s *Service) ScoringData(r *http.Request) map[string]any {
 		// this true, role-appropriate sentence, with the season read from
 		// cfg.Season rather than retyped.
 		"manager_lock_note": fmt.Sprintf("These rules are final for the %d season once week 1 kicks off.", s.cfg.Season),
-		"league":            s.leagueMapForViewer(r),
+		"league":            s.leagueMapForSnapshot(r, state),
 		// scoring_reset_confirm (J6 gap-audit F33): the Danger zone's typed
 		// phrase names the league, the same pattern as /admin's own two
 		// resets, so it cannot be confused with theirs or typed from memory.
