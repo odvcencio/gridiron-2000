@@ -222,7 +222,7 @@ func TestMatchupsLiveFixtureIsSummaryFirstWithOneStatusLine(t *testing.T) {
 		`data-gosx-live-bind="liveStateLabel"`, `data-gosx-live-bind="sourceLine"`, `data-gosx-live-bind="gamesFinal"`,
 		`class="my-matchup card"`, `data-gosx-live-bind="winProbRing.`, `data-gosx-live-bind="originalProjected.`, `data-gosx-live-bind="stillToPlay.`,
 		`class="matchup-pair slot-row"`, `<details class="matchup-ledger" role="cell">`, `data-gosx-live-bind="starterGameState.`, `class="scorebug card"`,
-		`data-gosx-live-on="scores:changed"`, "Live box scores · checked", "Q2 ", "Josh Allen", "Lamar Jackson",
+		`data-gosx-live-on="scores:changed roster:changed"`, "Live box scores · checked", "Q2 ", "Josh Allen", "Lamar Jackson",
 		// The masthead's plain-language state line is visible, never
 		// visually-hidden: the 2026-09-01 UX audit found the only copy of
 		// "COMING SOON." and the status sentence clipped to a 1px box, so

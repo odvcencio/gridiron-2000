@@ -872,7 +872,7 @@ func init() {
 		Load: func(ctx *route.RouteContext, page route.FilePage) (any, error) {
 			ctx.NoStore()
 			ctx.Runtime().EnableBootstrap()
-			ctx.Runtime().BindHub(ScoresLiveHubName, ScoresLiveBindingPath(), nil)
+			ctx.Runtime().BindHub(ScoresLiveHubName, RosterLiveBindingPath(league.Default().RosterCommitVersion()), nil)
 			data := league.Default().MatchupsData(ctx.Request.Context(), ctx.Request)
 			data["projection_help_href"] = matchupsProjectionHelpHref(ctx.Request)
 			data["is_game_day"] = matchupsIsGameDay(data["status_line"])

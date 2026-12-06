@@ -544,7 +544,7 @@ func Page() Node {
 			</section>
 		</If>
 		<If cond={data.viewer.signed_in && data.has_seat}>
-		<section class="score-command" data-live-root data-gosx-live-src="/api/live/week" data-gosx-live-interval={data.live_interval} data-gosx-live-on="scores:changed" data-gosx-live-hub="scores-live">
+		<section class="score-command" data-live-root data-gosx-live-src="/api/live/week" data-gosx-live-interval={data.live_interval} data-gosx-live-on="scores:changed roster:changed" data-gosx-live-hub="scores-live">
 			<header class="section-heading section-heading--split">
 				<div>
 					<span class="section-index">MATCHUP PREVIEW</span>

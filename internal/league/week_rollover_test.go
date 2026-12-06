@@ -124,3 +124,20 @@ func TestWeekRolloverAfterMondayFinalBoxes(t *testing.T) {
 		})
 	}
 }
+
+func TestMatchupsFingerprintAdvancesOnLineupChange(t *testing.T) {
+	now := time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC)
+	svc := newTestService(t, false)
+	svc.now = func() time.Time { return now }
+	beforeWeek := svc.WeekFingerprint()
+	beforeMatchups := svc.MatchupsFingerprint()
+	if err := svc.store.SetLineupSlot("team-1", 1, "QB", "p-qb-1", now); err != nil {
+		t.Fatal(err)
+	}
+	if got := svc.WeekFingerprint(); got != beforeWeek {
+		t.Fatalf("WeekFingerprint changed on lineup edit: %q -> %q", beforeWeek, got)
+	}
+	if got := svc.MatchupsFingerprint(); got == beforeMatchups {
+		t.Fatalf("MatchupsFingerprint stayed %q after lineup edit; /matchups would not auto-refresh", got)
+	}
+}

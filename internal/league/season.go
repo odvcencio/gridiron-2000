@@ -50,6 +50,14 @@ func (s *Service) WeekFingerprint() string {
 	return fmt.Sprintf("calendar:%d", lineupCurrentWeekAt(s.schedule(), s.clock()))
 }
 
+// MatchupsFingerprint extends WeekFingerprint with the store's in-memory
+// roster/lineup generation so open /matchups views reconcile automatically
+// whenever any manager edits a lineup, adds/drops a player, moves IR/reserve,
+// processes waivers, or completes a trade.
+func (s *Service) MatchupsFingerprint() string {
+	return fmt.Sprintf("%s:r%d", s.WeekFingerprint(), s.store.RosterGeneration())
+}
+
 // weekCloseLastKickoff returns the latest authoritative kickoff for week.
 // A schedule row without a kickoff is degraded timing data, not an early
 // kickoff; callers must fail closed until the feed supplies the timestamp.

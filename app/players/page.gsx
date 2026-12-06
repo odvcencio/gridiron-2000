@@ -283,8 +283,8 @@ func PlayerPoolRegion() Node {
 			</If>
 			<input type="hidden" name="avail" value={data.avail}></input>
 			<input type="hidden" name="sort" value={data.sort}></input>
-			<If cond={data.pool_page > 1}>
-				<input type="hidden" name="page" value={data.pool_page}></input>
+			<If cond={data.has_query}>
+				<a href={data.clear_query_href} data-gosx-link class="pool-search-clear" aria-label="Clear search" title="Clear search">✕</a>
 			</If>
 			<button class="filter-button" type="submit">Search</button>
 		</form>
@@ -332,6 +332,7 @@ func PlayerPoolRegion() Node {
 			</div>
 		</details>
 		</div>
+		<div id="players-pool-results">
 		<p class="scoring-note" aria-live="polite">
 			<If cond={data.pool_total > 0}>
 				Showing {data.pool_page_start}–{data.pool_page_end} of {data.pool_total} {data.pool_total_noun} · page {data.pool_page} of {data.pool_pages}
@@ -344,6 +345,9 @@ func PlayerPoolRegion() Node {
 				<p>
 					Try a different position filter or clear your search.
 					<a class="access-link" href="/help/players-free-agents-waivers-and-faab?state=no-results" data-gosx-link>How do I broaden this search? →</a>
+				</p>
+				<p>
+					<a class="filter-button" href={data.clear_all_href} data-gosx-link>Reset search &amp; filters</a>
 				</p>
 			</div>
 		</If>
@@ -374,7 +378,7 @@ func PlayerPoolRegion() Node {
 		</If>
 		<div class="pool-list pool-list--tall">
 			<Each of={data.players} as="player">
-				<article class="pool-row pool-row--status" data-player-position={player.position}>
+				<article class="pool-row pool-row--status" id={"pool-player-" + player.id} data-player-position={player.position}>
 					<span class="pool-rank mono">
 						{player.rank}
 						<If cond={player.has_house_rank}>
@@ -668,6 +672,7 @@ func PlayerPoolRegion() Node {
 				<a class="filter-button" href={data.pool_next_href} data-gosx-link data-gosx-prefetch="intent" rel="next">Next →</a>
 			</If>
 		</nav>
+		</div>
 	</section>
 }
 

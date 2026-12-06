@@ -236,7 +236,7 @@ func init() {
 			hasSeat, _ := data["has_seat"].(bool)
 			if signedIn && hasSeat {
 				ctx.Runtime().EnableBootstrap()
-				ctx.Runtime().BindHub(matchupspage.ScoresLiveHubName, matchupspage.ScoresLiveBindingPath(), nil)
+				ctx.Runtime().BindHub(matchupspage.ScoresLiveHubName, matchupspage.RosterLiveBindingPath(league.Default().RosterCommitVersion()), nil)
 			}
 			if featured, ok := data["featured"].([]map[string]any); ok {
 				data["featured"] = dashboardMatchupCards(featured)

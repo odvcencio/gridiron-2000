@@ -1125,7 +1125,7 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 		manifestHref = manifestAsset.href
 	}
 	appleTouchIconHref := hashedPublicAssetHref(root, "apple-touch-icon.png")
-	gridironBrowserScript := lineupDragPreviewScript + "\n" + teamTerminalScript + "\n" + refreshScrollScript
+	gridironBrowserScript := lineupDragPreviewScript + "\n" + teamTerminalScript + "\n" + refreshScrollScript + "\n" + playersPoolScript
 	if pushEnabled {
 		gridironBrowserScript += "\n" + pushClientScript
 	}
@@ -1413,6 +1413,10 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	app.API("GET /api/league/week-version", func(ctx *server.Context) (any, error) {
 		ctx.NoStore()
 		return map[string]any{"fingerprint": league.Default().WeekFingerprint()}, nil
+	})
+	app.API("GET /api/league/matchups-version", func(ctx *server.Context) (any, error) {
+		ctx.NoStore()
+		return map[string]any{"fingerprint": league.Default().MatchupsFingerprint()}, nil
 	})
 	// /wire/fragment answers app/wire/page.gsx's data-gosx-region /
 	// data-gosx-region-interval poll (gosx#217): wirepage.FeedFragmentWithError

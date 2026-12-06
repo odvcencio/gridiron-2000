@@ -19,6 +19,8 @@ const refreshScrollScript = `(function(){
       var anchor = node.closest("[id]");
       if (!anchor || anchor === main || !main.contains(anchor)) continue;
       if (anchor.closest("[data-site-header], [data-site-footer]")) continue;
+      var style = window.getComputedStyle ? window.getComputedStyle(anchor) : null;
+      if (style && (style.position === "sticky" || style.position === "fixed")) continue;
       var top = anchor.getBoundingClientRect().top;
       if (top < -window.innerHeight) continue;
       position.id = anchor.id;

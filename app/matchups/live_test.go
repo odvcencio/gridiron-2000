@@ -127,10 +127,10 @@ func TestScoresLiveHubPushesChangesAndRepairsAStaleReconnect(t *testing.T) {
 
 func TestScoresLiveBindingsAreDeclared(t *testing.T) {
 	for path, want := range map[string][]string{
-		"page.gsx":                  {`data-gosx-live-on="scores:changed"`},
-		"page.server.go":            {"EnableBootstrap()", `BindHub(ScoresLiveHubName, ScoresLiveBindingPath(), nil)`},
-		"../page.gsx":               {`data-gosx-live-on="scores:changed"`},
-		"../page.server.go":         {"EnableBootstrap()", "matchupspage.ScoresLiveHubName", "matchupspage.ScoresLiveBindingPath()"},
+		"page.gsx":                  {`data-gosx-live-on="scores:changed roster:changed"`, `data-gosx-revalidate-src="/api/league/matchups-version"`},
+		"page.server.go":            {"EnableBootstrap()", "BindHub(ScoresLiveHubName, RosterLiveBindingPath("},
+		"../page.gsx":               {`data-gosx-live-on="scores:changed roster:changed"`},
+		"../page.server.go":         {"EnableBootstrap()", "matchupspage.ScoresLiveHubName", "matchupspage.RosterLiveBindingPath("},
 		"../team/page.gsx":          {`data-gosx-region-on="scores:changed roster:changed"`},
 		"../team/page.server.go":    {"matchupspage.ScoresLiveHubName", "matchupspage.RosterLiveBindingPath("},
 		"../players/page.gsx":       {`data-gosx-region-on="roster:changed"`},

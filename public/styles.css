@@ -23145,3 +23145,94 @@ body.is-on-clock .draft-command__pill-sentence {
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
 }
+
+/* Player Pool UX polish: sticky desktop search/filter rail, clear button,
+   smooth live-search loading cue, hover feedback, and scannable position chips. */
+@media (min-width: 56.25rem) {
+  #pool-search {
+    position: sticky;
+    top: 0.5rem;
+    z-index: 30;
+    padding: 0.7rem 0.85rem;
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-md);
+    background: color-mix(in srgb, var(--color-canvas-deep) 92%, transparent);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
+    margin-bottom: var(--space-sm);
+  }
+
+  #pool-search .pool-search-bar {
+    margin-bottom: 0;
+  }
+}
+
+.pool-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0 0.4rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-muted);
+  text-decoration: none;
+  font-size: 0.85rem;
+  line-height: 1;
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.pool-search-clear:hover,
+.pool-search-clear:focus-visible {
+  color: var(--color-text-primary);
+  border-color: var(--color-accent-cyan);
+  background: var(--color-cyan-haze);
+}
+
+#players-pool-results .pool-list {
+  transition: opacity 140ms ease;
+}
+
+#players-pool-results.is-loading .pool-list {
+  opacity: 0.52;
+}
+
+.pool-row--status {
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.pool-row--status:hover {
+  background: var(--color-white-faint);
+}
+
+.pool-row[data-player-position="QB"] > .position-chip {
+  border-color: color-mix(in srgb, var(--color-violet) 55%, transparent);
+  color: var(--color-violet);
+}
+
+.pool-row[data-player-position="RB"] > .position-chip {
+  border-color: color-mix(in srgb, var(--color-orange) 55%, transparent);
+  color: var(--color-orange);
+}
+
+.pool-row[data-player-position="WR"] > .position-chip {
+  border-color: color-mix(in srgb, var(--color-accent-cyan) 55%, transparent);
+  color: var(--color-accent-cyan);
+}
+
+.pool-row[data-player-position="TE"] > .position-chip {
+  border-color: color-mix(in srgb, var(--color-gold) 55%, transparent);
+  color: var(--color-gold);
+}
+
+.pool-row[data-player-position="K"] > .position-chip {
+  border-color: color-mix(in srgb, var(--color-blue) 55%, transparent);
+  color: var(--color-blue);
+}
+
+.pool-row[data-player-position="DST"] > .position-chip {
+  border-color: color-mix(in srgb, var(--color-accent-hot) 55%, transparent);
+  color: var(--color-accent-hot);
+}

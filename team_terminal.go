@@ -21,7 +21,7 @@ const teamTerminalScript = `(function(){
     if (pointer && target.contains(pointer)) { return true; }
     var active = document.activeElement;
     if (active && target.contains(active) && active.matches("input, select, textarea, button")) { return true; }
-    if (target.querySelector(".lineup-move-disclosure[open], .action-confirmation[open]")) { return true; }
+    if (target.querySelector(".lineup-move-disclosure[open], .action-confirmation[open], .pool-filter-disclosure[open]")) { return true; }
     return Array.from(target.querySelectorAll("form")).some(function(form){ return drafts.has(form); });
   }
   function install(){

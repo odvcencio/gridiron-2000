@@ -270,3 +270,84 @@ func TestPlayersFragmentETagRemainsStableAcrossSessionCSRFMaskRotation(t *testin
 		t.Fatalf("expected 304 Not Modified on unchanged session poll despite rotating CSRF mask, got %d body=%q", third.Code, third.Body.String())
 	}
 }
+
+func TestPlayersPoolRegionRendersStableRowIDsAndSearchClear(t *testing.T) {
+	data := map[string]any{
+		"has_trending":       false,
+		"pos":                "WR",
+		"positions":          []map[string]any{},
+		"query":              "chase",
+		"has_query":          true,
+		"clear_query_href":   "/players?pos=WR&avail=free",
+		"clear_all_href":     "/players?avail=free",
+		"avail":              "free",
+		"avail_free_href":    "/players?pos=WR&q=chase&avail=free",
+		"avail_all_href":     "/players?pos=WR&q=chase&avail=all",
+		"avail_watch_href":   "/players?pos=WR&q=chase&avail=watch",
+		"can_watch":          false,
+		"watch_count":        0,
+		"sort":               "week",
+		"sort_week_href":     "/players?pos=WR&q=chase&avail=free",
+		"sort_rank_href":     "/players?pos=WR&q=chase&avail=free&sort=rank",
+		"week_points_label":  "WK 12",
+		"week_points_total":  "WK 12",
+		"week_points_note":   "",
+		"pool_unavailable":   false,
+		"players_empty":      false,
+		"pool_total":         1,
+		"pool_total_noun":    "player",
+		"pool_page":          2,
+		"pool_pages":         2,
+		"pool_page_start":    51,
+		"pool_page_end":      51,
+		"pool_has_previous":  true,
+		"pool_has_next":      false,
+		"pool_previous_href": "/players?pos=WR&q=chase&avail=free",
+		"pool_next_href":     "",
+		"can_edit":           false,
+		"players": []map[string]any{
+			{
+				"id":                "p-chase-1",
+				"rank":              "1",
+				"has_house_rank":    false,
+				"has_headshot":      false,
+				"name":              "Ja'Marr Chase",
+				"has_draft_capital": false,
+				"detail_team_bye":   "CIN · Bye 10",
+				"has_opponent":      false,
+				"position":          "WR",
+				"nfl_team":          "CIN",
+				"has_injury":        false,
+				"projection":        "18.4",
+				"rostered":          false,
+				"on_waivers":        false,
+				"free_agent":        true,
+				"claimed_by_me":     false,
+				"needs_drop":        false,
+				"can_add":           false,
+				"has_hist":          false,
+				"has_news":          false,
+				"has_week_points":   false,
+				"week_points":       "—",
+			},
+		},
+	}
+	rendered, err := playersFragmentRender(data, httptest.NewRequest(http.MethodGet, "/players/fragment/pool?pos=WR&q=chase&page=2", nil), "PlayerPoolRegion")
+	if err != nil {
+		t.Fatalf("playersFragmentRender: %v", err)
+	}
+	if !strings.Contains(rendered, `id="players-pool-results"`) {
+		t.Fatalf("missing #players-pool-results wrapper:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, `id="pool-player-p-chase-1"`) {
+		t.Fatalf("missing stable player row id:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, `class="pool-search-clear"`) {
+		t.Fatalf("missing clear-search control when query is set:\n%s", rendered)
+	}
+	// The search form must not pin page=2 when starting a new search.
+	searchFormEnd := strings.Index(rendered, "</form>")
+	if searchFormEnd > 0 && strings.Contains(rendered[:searchFormEnd], `name="page"`) {
+		t.Fatalf("search form retained hidden page input:\n%s", rendered[:searchFormEnd])
+	}
+}
