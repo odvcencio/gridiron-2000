@@ -37,6 +37,8 @@ type MatchupTeamCard struct {
 // allowlist count unchanged, so this is text, never a new dot.
 type MatchupCard struct {
 	ID                string
+	Href              string
+	IsViewer          bool
 	State             string
 	ShowLiveIndicator bool
 	LiveIndicator     string
@@ -61,6 +63,7 @@ type StandingTeamCard struct {
 	Abbreviation   string
 	HasAvatarImage bool
 	AvatarImageURL string
+	IsViewer       bool
 }
 
 // coManagerWelcomePanel decodes the "co_manager_bound" flash main.go's
@@ -142,8 +145,15 @@ func dashboardMatchupCards(raw []map[string]any) []MatchupCard {
 	for _, entry := range raw {
 		away, _ := entry["away"].(map[string]any)
 		home, _ := entry["home"].(map[string]any)
+		id := stringField(entry, "id")
+		href := "/matchups"
+		if id != "" {
+			href = "/matchups?m=" + id
+		}
 		out = append(out, MatchupCard{
-			ID:                stringField(entry, "id"),
+			ID:                id,
+			Href:              href,
+			IsViewer:          boolField(entry, "is_viewer"),
 			State:             stringField(entry, "state"),
 			ShowLiveIndicator: boolField(entry, "show_live_indicator"),
 			LiveIndicator:     stringField(entry, "live_indicator"),
@@ -198,6 +208,7 @@ func dashboardDivisions(raw []map[string]any) []DivisionCard {
 				Abbreviation:   stringField(team, "abbreviation"),
 				HasAvatarImage: boolField(team, "has_avatar_image"),
 				AvatarImageURL: stringField(team, "avatar_image_url"),
+				IsViewer:       boolField(team, "is_viewer"),
 			})
 		}
 		out = append(out, DivisionCard{

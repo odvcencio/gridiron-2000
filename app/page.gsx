@@ -21,6 +21,8 @@ component TeamMark(props: TeamMarkProps) {
 
 type MiniMatchupProps struct {
 	ID                string
+	Href              string
+	IsViewer          bool
 	ShowLiveIndicator bool
 	LiveIndicator     string
 	LiveState         string
@@ -31,31 +33,36 @@ type MiniMatchupProps struct {
 }
 
 func MiniMatchup(props MiniMatchupProps) Node {
-	return <article class="mini-matchup" data-live-matchup={props.ID}>
-		<div class="mini-matchup__meta">
-			<span>
-				<span class="live-dot live-dot--bound" aria-hidden="true" data-gosx-live-bind={"matchupIndicator." + props.ID}>{props.LiveIndicator}</span>
-				<span data-matchup-status data-gosx-live-bind={"matchupStatus." + props.ID}>{props.Status}</span>
-			</span>
-			<span class="mono" data-gosx-live-bind={"matchupLiveState." + props.ID}>{props.LiveState}</span>
-			<span class="mono" data-matchup-clock data-gosx-live-bind={"matchupClock." + props.ID}>{props.Clock}</span>
-		</div>
-		<div class="mini-team">
-			<TeamMark {...props.Away}></TeamMark>
-			<div>
-				<TextBlock as="strong" font="600 16px Plus Jakarta Sans" lineHeight={22} maxLines={1} overflow="ellipsis" text={props.Away.Name} />
-				<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18} maxLines={1} overflow="ellipsis" text={props.Away.Manager} />
+	return <article class="mini-matchup" data-live-matchup={props.ID} data-viewer-matchup={props.IsViewer}>
+		<a class="mini-matchup__link" href={props.Href} data-gosx-link>
+			<div class="mini-matchup__meta">
+				<span>
+					<span class="live-dot live-dot--bound" aria-hidden="true" data-gosx-live-bind={"matchupIndicator." + props.ID}>{props.LiveIndicator}</span>
+					<span data-matchup-status data-gosx-live-bind={"matchupStatus." + props.ID}>{props.Status}</span>
+				</span>
+				<If cond={props.IsViewer}>
+					<span class="mini-matchup__mine mono">YOUR MATCHUP</span>
+				</If>
+				<span class="mono" data-gosx-live-bind={"matchupLiveState." + props.ID}>{props.LiveState}</span>
+				<span class="mono" data-matchup-clock data-gosx-live-bind={"matchupClock." + props.ID}>{props.Clock}</span>
 			</div>
-			<b class="score" data-score-team={props.Away.ID} data-gosx-live-bind={"scores." + props.Away.ID} data-gosx-live-flash-class="score-flash">{props.Away.Score}</b>
-		</div>
-		<div class="mini-team">
-			<TeamMark {...props.Home}></TeamMark>
-			<div>
-				<TextBlock as="strong" font="600 16px Plus Jakarta Sans" lineHeight={22} maxLines={1} overflow="ellipsis" text={props.Home.Name} />
-				<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18} maxLines={1} overflow="ellipsis" text={props.Home.Manager} />
+			<div class="mini-team">
+				<TeamMark {...props.Away}></TeamMark>
+				<div>
+					<TextBlock as="strong" font="600 16px Plus Jakarta Sans" lineHeight={22} maxLines={1} overflow="ellipsis" text={props.Away.Name} />
+					<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18} maxLines={1} overflow="ellipsis" text={props.Away.Manager} />
+				</div>
+				<b class="score" data-score-team={props.Away.ID} data-gosx-live-bind={"scores." + props.Away.ID} data-gosx-live-flash-class="score-flash">{props.Away.Score}</b>
 			</div>
-			<b class="score" data-score-team={props.Home.ID} data-gosx-live-bind={"scores." + props.Home.ID} data-gosx-live-flash-class="score-flash">{props.Home.Score}</b>
-		</div>
+			<div class="mini-team">
+				<TeamMark {...props.Home}></TeamMark>
+				<div>
+					<TextBlock as="strong" font="600 16px Plus Jakarta Sans" lineHeight={22} maxLines={1} overflow="ellipsis" text={props.Home.Name} />
+					<TextBlock as="small" font="400 13px Plus Jakarta Sans" lineHeight={18} maxLines={1} overflow="ellipsis" text={props.Home.Manager} />
+				</div>
+				<b class="score" data-score-team={props.Home.ID} data-gosx-live-bind={"scores." + props.Home.ID} data-gosx-live-flash-class="score-flash">{props.Home.Score}</b>
+			</div>
+		</a>
 	</article>
 }
 
@@ -90,10 +97,11 @@ type StandingRowProps struct {
 	Abbreviation   string
 	HasAvatarImage bool
 	AvatarImageURL string
+	IsViewer       bool
 }
 
 func StandingRow(props StandingRowProps) Node {
-	return <div class="standing-row">
+	return <div class="standing-row" data-viewer-team={props.IsViewer}>
 		<span class="rank mono">{props.Rank}</span>
 		<TeamMark {...props}></TeamMark>
 		<div class="standing-team">
@@ -478,77 +486,66 @@ func Page() Node {
 				<a href={data.practice.href} data-gosx-link class="access-link">Open the practice draft →</a>
 			</section>
 		</If>
-		<If cond={data.viewer.signed_in && data.draft.complete}>
-			<section class="score-command draft-results-card" aria-labelledby="home-draft-results-heading">
+		<If cond={data.viewer.signed_in && data.has_seat && data.announcements_empty == false}>
+			<section class="score-command" id="commissioner-notes">
 				<header class="section-heading section-heading--split">
 					<div>
-						<span class="section-index">DRAFT // COMPLETE</span>
-						<h2 id="home-draft-results-heading">Draft results</h2>
+						<span class="section-index">ANNOUNCEMENTS</span>
+						<h2>From the commissioner</h2>
 					</div>
 				</header>
-				<If cond={data.draft_first_pick_has}><p>First pick: {data.draft_first_pick_name} · {data.draft_first_pick_label}</p></If>
-				<a href="/draft/results" data-gosx-link class="access-link">Open Draft results →</a>
-			</section>
-		</If>
-		{/* comb — linden (2026-09-07), J5 F32/F34: both playoff-truth
-		    branches used to render for an anonymous visitor too — a
-		    "PLAYOFFS NOT ACTIVE" card whose own "Open Matchups →" link
-		    leads straight to the /login sign-in wall. A stranger
-		    deciding whether the league is worth signing into cannot act
-		    on a playoff status; signed_in now gates both branches. */}
-		<If cond={data.viewer.signed_in && data.playoff_truth.season_phase == "preseason"}>
-			<section class="score-command playoff-truth-card playoff-truth-card--compact" aria-labelledby="home-playoff-truth-heading">
-				<p id="home-playoff-truth-heading"><span class="position-chip">{data.playoff_truth.status_label}</span> {data.playoff_truth.headline} — bracket truth opens after the regular season. <a href="/matchups" data-gosx-link class="access-link">Open Matchups →</a></p>
-			</section>
-		</If>
-		<If cond={data.viewer.signed_in && data.playoff_truth.season_phase != "preseason"}>
-		<section class="score-command playoff-truth-card" aria-labelledby="home-playoff-truth-heading">
-			<header class="section-heading section-heading--split">
-				<div><span class="section-index">POSTSEASON // SHARED TRUTH</span><h2 id="home-playoff-truth-heading">{data.playoff_truth.headline}</h2></div>
-				<span class="position-chip">{data.playoff_truth.status_label}</span>
-			</header>
-			<p>{data.playoff_truth.detail}</p>
-			<If cond={data.playoff_truth.recovery != ""}><p class="scoring-note"><strong>RECOVERY:</strong> {data.playoff_truth.recovery}</p></If>
-			<If cond={data.playoff_truth.has_matchups}>
-				<div class="pool-stats"><div class="pool-stat"><span>Round</span><b class="mono">{data.playoff_truth.current_round}</b></div><div class="pool-stat"><span>Next matchups</span><b class="mono">{data.playoff_truth.next_matchup_count}</b></div><div class="pool-stat"><span>Final week</span><b class="mono">{data.playoff_truth.final_week}</b></div></div>
-			</If>
-			<a href="/matchups" data-gosx-link class="access-link">Open Matchups and bracket truth →</a>
-			<If cond={data.viewer.is_commissioner}><a href="/admin?section=playoffs#admin-playoffs" data-gosx-link class="access-link">Open commissioner controls →</a></If>
-		</section>
-		</If>
-
-		<If cond={data.viewer.signed_in}>
-			<section class="score-command achievement-highlights" aria-labelledby="achievement-highlights-heading">
-				<header class="section-heading section-heading--split">
-					<div><span class="section-index">LEAGUE HQ // ACHIEVEMENTS</span><h2 id="achievement-highlights-heading">Latest league awards</h2></div>
-					<a href="/trophies?view=catalog" data-gosx-link class="access-link">Trophy catalog →</a>
-				</header>
-				<If cond={data.has_trophy_highlights == false}><p class="scoring-note">No trophies yet. They appear after the first week closes.</p></If>
-				<If cond={data.has_trophy_highlights}>
-					<p class="scoring-note">Week {data.trophy_highlight_week} highlights</p>
-					<If cond={data.has_special_trophy_highlights}>
-						<div class="achievement-special-callout">
-							<h3><span class="position-chip achievement-special">SPECIAL</span> Special teams stepped up</h3>
-							<ul class="pickem-trophies achievement-grid" aria-label="Special teams achievements this week">
-								<Each of={data.special_trophy_highlights} as="award"><TrophyHighlightItem {...award}></TrophyHighlightItem></Each>
-							</ul>
-							<If cond={data.has_special_trophy_more}>
-								<a href="/trophies" data-gosx-link class="access-link">+{data.special_trophy_more} more special-teams awards this week →</a>
-							</If>
-						</div>
-					</If>
-					<ul class="pickem-trophies achievement-grid" aria-label="Latest league awards">
-						<Each of={data.trophy_highlights} as="award"><TrophyHighlightItem {...award}></TrophyHighlightItem></Each>
-					</ul>
-				</If>
+				<div class="announcement-list">
+					<Each of={data.announcements} as="note">
+						<article class="announcement-item">
+							<p>{note.body}</p>
+							<small class="mono">
+								{note.posted_by}
+								·
+								{note.posted_at}
+							</small>
+						</article>
+					</Each>
+				</div>
 			</section>
 		</If>
 		<If cond={data.viewer.signed_in && data.has_seat}>
+			<section class="home-pulse-grid" aria-label="Your league snapshot">
+				<a href="/team" data-gosx-link class="home-pulse-card">
+					<span class="section-index">YOUR CLUB</span>
+					<strong>{data.home_pulse.team_name}</strong>
+					<span class="home-pulse-card__meta mono">
+						{data.home_pulse.team_record}
+						<If cond={data.home_pulse.has_team_rank}> · #{data.home_pulse.team_rank}</If>
+						<If cond={data.home_pulse.has_team_pf}> · {data.home_pulse.team_points_for} PF</If>
+					</span>
+				</a>
+				<a href="/pickem" data-gosx-link class="home-pulse-card" data-pulse-urgent={data.home_pulse.pickem_urgent}>
+					<span class="section-index">{data.home_pulse.pickem_title}</span>
+					<strong>{data.home_pulse.pickem_status}</strong>
+					<span class="home-pulse-card__meta mono">{data.home_pulse.pickem_record}</span>
+				</a>
+				<a href={data.home_pulse.roster_href} data-gosx-link class="home-pulse-card" data-pulse-urgent={data.home_pulse.has_roster_traffic}>
+					<span class="section-index">ROSTER &amp; TRADES</span>
+					<strong>{data.home_pulse.roster_label}</strong>
+					<span class="home-pulse-card__meta mono">Waivers, claims &amp; trade desk →</span>
+				</a>
+				<a href={data.home_pulse.locker_href} data-gosx-link class="home-pulse-card">
+					<span class="section-index">LOCKER ROOM</span>
+					<If cond={data.home_pulse.locker_has_post}>
+						<strong>{data.home_pulse.locker_author}</strong>
+						<span class="home-pulse-card__meta">{data.home_pulse.locker_snippet}</span>
+					</If>
+					<If cond={data.home_pulse.locker_has_post == false}>
+						<strong>League board</strong>
+						<span class="home-pulse-card__meta">{data.home_pulse.locker_snippet}</span>
+					</If>
+				</a>
+			</section>
 		<section class="score-command" data-live-root data-gosx-live-src="/api/live/week" data-gosx-live-interval={data.live_interval} data-gosx-live-on="scores:changed roster:changed" data-gosx-live-hub="scores-live">
 			<header class="section-heading section-heading--split">
 				<div>
-					<span class="section-index">MATCHUP PREVIEW</span>
-					<h2>League simulator</h2>
+					<span class="section-index">THIS WEEK // LIVE SCOREBOARD</span>
+					<h2>{data.live.week_label} matchups</h2>
 				</div>
 				<div class="sync-state" role="status" aria-live="polite">
 					<span class="live-dot live-dot--bound" aria-hidden="true" data-gosx-live-bind="liveIndicator">{data.live.live_indicator}</span>
@@ -569,8 +566,8 @@ func Page() Node {
 					<MiniMatchup {...matchup}></MiniMatchup>
 				</Each>
 			</div>
-			<div class="score-ticker" aria-label="Matchup preview status">
-				<span>PREVIEW</span>
+			<div class="score-ticker" aria-label="Matchup scoreboard status">
+				<span>SCOREBOARD</span>
 				<p>
 					<span data-gosx-live-bind="weekLabel">{data.live.week_label}</span> //
 					<span data-gosx-live-bind="status">{data.live.status}</span> //
@@ -579,39 +576,10 @@ func Page() Node {
 				<a href="/matchups" data-gosx-link>All matchups →</a>
 			</div>
 		</section>
-		<If cond={data.announcements_empty == false}>
-			<section class="score-command" id="commissioner-notes">
-				<header class="section-heading section-heading--split">
-					<div>
-						<span class="section-index">ANNOUNCEMENTS</span>
-						<h2>From the commissioner</h2>
-					</div>
-				</header>
-				<div class="announcement-list">
-					<Each of={data.announcements} as="note">
-						<article class="announcement-item">
-							<p>{note.body}</p>
-							{/* J6 F20 residue (wave E): posted_at now reads
-							    Service.leagueTimeStamp (internal/league/
-							    service.go), the same converged "absolute ·
-							    relative" helper the Locker Room's own
-							    TimeLabel and layout.gsx's announcement
-							    banner already read — no separate
-							    posted_ago field to join here anymore. */}
-							<small class="mono">
-								{note.posted_by}
-								·
-								{note.posted_at}
-							</small>
-						</article>
-					</Each>
-				</div>
-			</section>
-		</If>
 		<div class="dashboard-split">
 			<section class="standings-panel">
 				<header class="section-heading">
-					<span class="section-index">POWER GRID</span>
+					<span class="section-index">STANDINGS</span>
 					<h2>{data.standings_title}</h2>
 					<p>{data.standings_note}</p>
 				</header>
@@ -643,10 +611,10 @@ func Page() Node {
 			</section>
 			<aside class="activity-panel">
 				<div class="activity-panel__header">
-					<span class="section-index">WIRE LOG</span>
-					<span class="mono">AUTO-SCROLL</span>
+					<span class="section-index">LEAGUE ACTIVITY</span>
+					<a href="/activity" data-gosx-link class="access-link">All activity →</a>
 				</div>
-				<h2>Moves after midnight</h2>
+				<h2>Recent league moves</h2>
 				<div class="activity-feed">
 					<If cond={data.transactions_empty}>
 						<div class="empty-tape">
@@ -669,6 +637,64 @@ func Page() Node {
 				</div>
 			</aside>
 		</div>
+		</If>
+		<If cond={data.viewer.signed_in}>
+			<section class="score-command achievement-highlights" aria-labelledby="achievement-highlights-heading">
+				<header class="section-heading section-heading--split">
+					<div><span class="section-index">LEAGUE HQ // ACHIEVEMENTS</span><h2 id="achievement-highlights-heading">Latest league awards</h2></div>
+					<a href="/trophies?view=catalog" data-gosx-link class="access-link">Trophy catalog →</a>
+				</header>
+				<If cond={data.has_trophy_highlights == false}><p class="scoring-note">No trophies yet. They appear after the first week closes.</p></If>
+				<If cond={data.has_trophy_highlights}>
+					<p class="scoring-note">Week {data.trophy_highlight_week} highlights</p>
+					<If cond={data.has_special_trophy_highlights}>
+						<div class="achievement-special-callout">
+							<h3><span class="position-chip achievement-special">SPECIAL</span> Special teams stepped up</h3>
+							<ul class="pickem-trophies achievement-grid" aria-label="Special teams achievements this week">
+								<Each of={data.special_trophy_highlights} as="award"><TrophyHighlightItem {...award}></TrophyHighlightItem></Each>
+							</ul>
+							<If cond={data.has_special_trophy_more}>
+								<a href="/trophies" data-gosx-link class="access-link">+{data.special_trophy_more} more special-teams awards this week →</a>
+							</If>
+						</div>
+					</If>
+					<ul class="pickem-trophies achievement-grid" aria-label="Latest league awards">
+						<Each of={data.trophy_highlights} as="award"><TrophyHighlightItem {...award}></TrophyHighlightItem></Each>
+					</ul>
+				</If>
+			</section>
+		</If>
+		<If cond={data.viewer.signed_in && data.playoff_truth.season_phase == "preseason"}>
+			<section class="score-command playoff-truth-card playoff-truth-card--compact" aria-labelledby="home-playoff-truth-heading">
+				<p id="home-playoff-truth-heading"><span class="position-chip">{data.playoff_truth.status_label}</span> {data.playoff_truth.headline} — bracket truth opens after the regular season. <a href="/matchups" data-gosx-link class="access-link">Open Matchups →</a></p>
+			</section>
+		</If>
+		<If cond={data.viewer.signed_in && data.playoff_truth.season_phase != "preseason"}>
+		<section class="score-command playoff-truth-card" aria-labelledby="home-playoff-truth-heading">
+			<header class="section-heading section-heading--split">
+				<div><span class="section-index">POSTSEASON // SHARED TRUTH</span><h2 id="home-playoff-truth-heading">{data.playoff_truth.headline}</h2></div>
+				<span class="position-chip">{data.playoff_truth.status_label}</span>
+			</header>
+			<p>{data.playoff_truth.detail}</p>
+			<If cond={data.playoff_truth.recovery != ""}><p class="scoring-note"><strong>RECOVERY:</strong> {data.playoff_truth.recovery}</p></If>
+			<If cond={data.playoff_truth.has_matchups}>
+				<div class="pool-stats"><div class="pool-stat"><span>Round</span><b class="mono">{data.playoff_truth.current_round}</b></div><div class="pool-stat"><span>Next matchups</span><b class="mono">{data.playoff_truth.next_matchup_count}</b></div><div class="pool-stat"><span>Final week</span><b class="mono">{data.playoff_truth.final_week}</b></div></div>
+			</If>
+			<a href="/matchups" data-gosx-link class="access-link">Open Matchups and bracket truth →</a>
+			<If cond={data.viewer.is_commissioner}><a href="/admin?section=playoffs#admin-playoffs" data-gosx-link class="access-link">Open commissioner controls →</a></If>
+		</section>
+		</If>
+		<If cond={data.viewer.signed_in && data.draft.complete}>
+			<section class="score-command draft-results-card" aria-labelledby="home-draft-results-heading">
+				<header class="section-heading section-heading--split">
+					<div>
+						<span class="section-index">DRAFT // COMPLETE</span>
+						<h2 id="home-draft-results-heading">Draft results</h2>
+					</div>
+				</header>
+				<If cond={data.draft_first_pick_has}><p>First pick: {data.draft_first_pick_name} · {data.draft_first_pick_label}</p></If>
+				<a href="/draft/results" data-gosx-link class="access-link">Open Draft results →</a>
+			</section>
 		</If>
 	</main>
 }

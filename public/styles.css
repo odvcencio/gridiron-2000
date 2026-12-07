@@ -23253,3 +23253,89 @@ body.is-on-clock .draft-command__pill-sentence {
   border-color: color-mix(in srgb, var(--color-accent-hot) 55%, transparent);
   color: var(--color-accent-hot);
 }
+
+/* Home page relevance upgrade: personal pulse snapshot, viewer matchup emphasis,
+   and viewer standings highlight. */
+.home-pulse-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-sm);
+}
+
+@media (max-width: 68rem) {
+  .home-pulse-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 38rem) {
+  .home-pulse-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.home-pulse-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: var(--space-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text-primary);
+  text-decoration: none;
+  min-width: 0;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.home-pulse-card:hover,
+.home-pulse-card:focus-visible {
+  border-color: var(--color-accent-cyan);
+  background: var(--color-white-faint);
+}
+
+.home-pulse-card[data-pulse-urgent="true"] {
+  border-color: color-mix(in srgb, var(--color-accent-cyan) 55%, var(--color-border));
+}
+
+.home-pulse-card strong {
+  font-size: var(--type-base);
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-pulse-card__meta {
+  color: var(--color-text-muted);
+  font-size: var(--type-xs);
+  line-height: 1.4;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.mini-matchup__link {
+  display: grid;
+  gap: inherit;
+  color: inherit;
+  text-decoration: none;
+}
+
+.mini-matchup[data-viewer-matchup="true"] {
+  border-color: color-mix(in srgb, var(--color-accent-cyan) 60%, var(--color-border));
+  background: color-mix(in srgb, var(--color-cyan-haze) 45%, var(--color-surface));
+}
+
+.mini-matchup__mine {
+  color: var(--color-accent-cyan);
+  font-size: var(--type-2xs);
+  letter-spacing: 0.06em;
+}
+
+.standing-row[data-viewer-team="true"] {
+  border-left: 3px solid var(--color-accent-cyan);
+  background: color-mix(in srgb, var(--color-cyan-haze) 45%, transparent);
+  padding-left: calc(var(--space-sm) - 3px);
+}

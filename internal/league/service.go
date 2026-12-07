@@ -2227,6 +2227,172 @@ func (s *Service) viewerForSnapshot(r *http.Request, state PersistedState) map[s
 // than an empty fantasy dashboard with nothing to show (build item 3).
 // viewer["has_seat"] is precomputed server-side so app/page.gsx only ever
 // branches on a plain bool, never re-derives seat state itself.
+func dashboardFeaturedMatchups(matchups []ScoreMatchup, viewerTeamID string) []ScoreMatchup {
+	if len(matchups) == 0 {
+		return nil
+	}
+	limit := min(6, len(matchups))
+	ordered := make([]ScoreMatchup, 0, limit)
+	viewerIdx := -1
+	if viewerTeamID != "" {
+		for i, m := range matchups {
+			if m.Away.ID == viewerTeamID || m.Home.ID == viewerTeamID {
+				viewerIdx = i
+				ordered = append(ordered, m)
+				break
+			}
+		}
+	}
+	for i, m := range matchups {
+		if i == viewerIdx {
+			continue
+		}
+		if len(ordered) >= limit {
+			break
+		}
+		ordered = append(ordered, m)
+	}
+	return ordered
+}
+
+func dashboardLockerPreview(s *Service, state PersistedState) map[string]any {
+	top := lockerTopLevelPosts(state.LockerPosts)
+	for _, post := range top {
+		if !post.RemovedAt.IsZero() {
+			continue
+		}
+		body := strings.Join(strings.Fields(post.Body), " ")
+		runes := []rune(body)
+		if len(runes) > 96 {
+			body = string(runes[:95]) + "…"
+		}
+		author := strings.TrimSpace(post.AuthorName)
+		if post.AuthorTeamID != "" {
+			if view := s.teamView(state, post.AuthorTeamID); view.Name != "" {
+				author = view.Name
+			}
+		}
+		if author == "" {
+			author = "League member"
+		}
+		return map[string]any{
+			"has_post": true,
+			"author":   author,
+			"snippet":  body,
+			"time":     RelativeTime(s.clock(), post.PostedAt),
+			"href":     "/locker#" + post.ID,
+		}
+	}
+	return map[string]any{
+		"has_post": false,
+		"author":   "",
+		"snippet":  "No posts yet. Start a thread with the league.",
+		"time":     "",
+		"href":     "/locker",
+	}
+}
+
+func (s *Service) dashboardPulseData(state PersistedState, viewer map[string]any, standingsRows []map[string]any, standingsAvailable bool, pickemHome map[string]any) map[string]any {
+	teamID, _ := viewer["team_id"].(string)
+	teamName := ""
+	teamRank := ""
+	teamRecord := ""
+	teamPF := ""
+	teamStreak := ""
+	if teamID != "" {
+		teamName = s.teamView(state, teamID).Name
+		teamRecord = s.currentTeamRecord(state, teamID)
+		if standingsAvailable {
+			for _, row := range standingsRows {
+				if id, _ := row["id"].(string); id == teamID {
+					teamRank, _ = row["rank"].(string)
+					teamPF, _ = row["points_for"].(string)
+					teamStreak, _ = row["streak"].(string)
+					break
+				}
+			}
+		}
+	}
+	openTrades := 0
+	pendingClaims := 0
+	if teamID != "" {
+		for _, offer := range state.TradeOffers {
+			if (offer.Status == TradeStatusOpen || offer.Status == TradeStatusAccepted) && (offer.FromTeamID == teamID || offer.ToTeamID == teamID) {
+				openTrades++
+			}
+		}
+		for _, claim := range state.WaiverClaims {
+			if claim.TeamID == teamID {
+				pendingClaims++
+			}
+		}
+	}
+	rosterHref := "/players#waivers"
+	rosterLabel := "No pending claims or trades"
+	if openTrades > 0 && pendingClaims > 0 {
+		rosterHref = "/trades"
+		rosterLabel = fmt.Sprintf("%s · %s", CountNoun(openTrades, "active trade"), CountNoun(pendingClaims, "waiver claim"))
+	} else if openTrades > 0 {
+		rosterHref = "/trades"
+		rosterLabel = CountNoun(openTrades, "active trade") + " open"
+	} else if pendingClaims > 0 {
+		rosterLabel = CountNoun(pendingClaims, "pending waiver claim")
+	}
+
+	pickemWeek, _ := pickemHome["week"].(int)
+	pickemPicked, _ := pickemHome["picked_count"].(int)
+	pickemGames, _ := pickemHome["game_count"].(int)
+	pickemOpen, _ := pickemHome["open_unpicked_count"].(int)
+	pickemHasRecord, _ := pickemHome["has_record"].(bool)
+	pickemWins, _ := pickemHome["season_wins"].(int)
+	pickemLosses, _ := pickemHome["season_losses"].(int)
+	pickemStreakCount, _ := pickemHome["streak"].(int)
+	pickemTitle := "Pick'em"
+	if pickemWeek > 0 {
+		pickemTitle = fmt.Sprintf("Week %d Pick'em", pickemWeek)
+	}
+	pickemStatus := "Slate opens soon"
+	if pickemGames > 0 {
+		if pickemOpen > 0 {
+			pickemStatus = fmt.Sprintf("%d/%d called · %d left", pickemPicked, pickemGames, pickemOpen)
+		} else {
+			pickemStatus = fmt.Sprintf("%d/%d called · all set", pickemPicked, pickemGames)
+		}
+	}
+	pickemRecord := "No graded picks yet"
+	if pickemHasRecord {
+		pickemRecord = fmt.Sprintf("Season %d–%d", pickemWins, pickemLosses)
+		if pickemStreakCount >= 2 {
+			pickemRecord += fmt.Sprintf(" · W%d streak", pickemStreakCount)
+		}
+	}
+
+	locker := dashboardLockerPreview(s, state)
+	return map[string]any{
+		"team_name":          teamName,
+		"team_rank":          teamRank,
+		"has_team_rank":      teamRank != "",
+		"team_record":        teamRecord,
+		"team_points_for":    teamPF,
+		"has_team_pf":        teamPF != "",
+		"team_streak":        teamStreak,
+		"open_trades":        openTrades,
+		"pending_claims":     pendingClaims,
+		"has_roster_traffic": openTrades > 0 || pendingClaims > 0,
+		"roster_label":       rosterLabel,
+		"roster_href":        rosterHref,
+		"pickem_title":       pickemTitle,
+		"pickem_status":      pickemStatus,
+		"pickem_record":      pickemRecord,
+		"pickem_urgent":      pickemOpen > 0,
+		"locker_has_post":    locker["has_post"],
+		"locker_author":      locker["author"],
+		"locker_snippet":     locker["snippet"],
+		"locker_time":        locker["time"],
+		"locker_href":        locker["href"],
+	}
+}
+
 func (s *Service) DashboardData(ctx context.Context, r *http.Request) map[string]any {
 	now := s.clock()
 	live := s.feed.Snapshot(ctx, now)
@@ -2237,11 +2403,31 @@ func (s *Service) DashboardData(ctx context.Context, r *http.Request) map[string
 	state := s.store.Snapshot()
 	viewer := s.viewerForSnapshot(r, state)
 	hasSeat, _ := viewer["has_seat"].(bool)
-	featured := s.matchupMaps(state, live.Matchups[:min(2, len(live.Matchups))])
+	viewerTeamID, _ := viewer["team_id"].(string)
+	featured := s.matchupMaps(state, dashboardFeaturedMatchups(live.Matchups, viewerTeamID))
+	for _, m := range featured {
+		away, _ := m["away"].(map[string]any)
+		home, _ := m["home"].(map[string]any)
+		awayID, _ := away["id"].(string)
+		homeID, _ := home["id"].(string)
+		m["is_viewer"] = viewerTeamID != "" && (awayID == viewerTeamID || homeID == viewerTeamID)
+	}
 	announcements := s.announcementListMaps(5)
-	transactions := s.activityMaps(state, 5)
+	transactions := s.activityMaps(state, 6)
 	standings := s.dashboardStandingState(state)
 	standingsTitle, standingsNote, standingsEmptyTitle := s.dashboardStandingsCopy(state, standings)
+	standingsRows := s.standingsMaps(state)
+	divisions := s.divisionMaps(state)
+	if viewerTeamID != "" {
+		for _, div := range divisions {
+			if teams, ok := div["teams"].([]map[string]any); ok {
+				for _, t := range teams {
+					id, _ := t["id"].(string)
+					t["is_viewer"] = id == viewerTeamID
+				}
+			}
+		}
+	}
 	pickemHome := s.pickemHomeSummaryFromSnapshot(r, state, now)
 	livePoll := livePollingActive(live)
 	return map[string]any{
@@ -2255,14 +2441,15 @@ func (s *Service) DashboardData(ctx context.Context, r *http.Request) map[string
 		"live_interval":         map[bool]string{true: "10s", false: ""}[livePoll],
 		"live_poll":             livePoll,
 		"featured":              featured,
-		"standings":             s.standingsMaps(state),
-		"divisions":             s.divisionMaps(state),
+		"standings":             standingsRows,
+		"divisions":             divisions,
 		"standings_available":   standings.HasResults,
 		"standings_title":       standingsTitle,
 		"standings_note":        standingsNote,
 		"standings_empty_title": standingsEmptyTitle,
 		"transactions":          transactions,
 		"pickem_home":           pickemHome,
+		"home_pulse":            s.dashboardPulseData(state, viewer, standingsRows, standings.HasResults, pickemHome),
 		"action_center":         s.actionCenterDataForSnapshot(r, state, viewer, pickemHome, now),
 		// fantasy_card is the dashboard's FANTASY status card (registration
 		// wave, build item 3): both status cards are always present for a
