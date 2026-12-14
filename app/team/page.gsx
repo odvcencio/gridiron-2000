@@ -896,6 +896,7 @@ func TeamLineupRegion() Node {
 						</span>
 						<div>
 							<span class="section-index">{"WEEK " + data.week + " MATCHUP"}</span>
+							<If cond={data.current_matchup.is_playoff}><span class="position-chip">{data.current_matchup.round_label}</span></If>
 							<TextBlock as="strong" id="current-matchup-title" font="600 16px Plus Jakarta Sans" lineHeight={22} text={data.current_matchup.opponent.name} />
 						</div>
 					</div>
@@ -912,7 +913,15 @@ func TeamLineupRegion() Node {
 						<a href={data.current_matchup.href} data-gosx-link class="access-link">Full matchup →</a>
 					</div>
 				</If>
-				<If cond={data.current_matchup.has_matchup == false}>
+				<If cond={data.current_matchup.has_matchup == false && data.current_matchup.is_best_of_worst}>
+					<div>
+						<span class="section-index">{"BEST OF THE WORST · " + data.current_matchup.best_of_worst_weeks}</span>
+						<p id="current-matchup-title">{data.current_matchup.schedule_fact}</p>
+						<small class="mono">{"Rank #" + data.current_matchup.best_of_worst_rank + " · " + data.current_matchup.best_of_worst_total + " pts (Gap " + data.current_matchup.best_of_worst_gap + ")"}</small>
+					</div>
+					<a href={data.current_matchup.href} data-gosx-link class="access-link">Open Best of the Worst →</a>
+				</If>
+				<If cond={data.current_matchup.has_matchup == false && data.current_matchup.is_best_of_worst == false}>
 					<p id="current-matchup-title">{data.current_matchup.schedule_fact}</p>
 					<a href={data.current_matchup.href} data-gosx-link class="access-link">Full matchup →</a>
 				</If>

@@ -129,10 +129,16 @@ func (p scheduleProvider) preseasonProvider() demoProvider {
 
 func (p scheduleProvider) Snapshot(ctx context.Context, now time.Time) (LiveSnapshot, error) {
 	state := p.svc.store.Snapshot()
-	if state.Schedule == nil || len(state.Schedule.Weeks) == 0 {
-		return p.preseasonProvider().Snapshot(ctx, now)
+	if state.Schedule != nil && len(state.Schedule.Weeks) > 0 {
+		targetWeek := currentFantasyWeek(state, now, currentScheduleWeek(*state.Schedule))
+		return p.SnapshotWeek(ctx, now, targetWeek)
 	}
-	return p.SnapshotWeek(ctx, now, currentScheduleWeek(*state.Schedule))
+	if state.Playoffs != nil && effectivePlayoffStatus(*state.Playoffs) == PlayoffStatusPublished {
+		if pwWeeks := playoffWeeksForState(state.Playoffs); len(pwWeeks) > 0 {
+			return p.SnapshotWeek(ctx, now, currentFantasyWeek(state, now, pwWeeks[0]))
+		}
+	}
+	return p.preseasonProvider().Snapshot(ctx, now)
 }
 
 // SnapshotWeek reads one persisted fantasy week while preserving the same
@@ -142,11 +148,23 @@ func (p scheduleProvider) Snapshot(ctx context.Context, now time.Time) (LiveSnap
 // silently falls back to the current week.
 func (p scheduleProvider) SnapshotWeek(ctx context.Context, now time.Time, week int) (LiveSnapshot, error) {
 	state := p.svc.store.Snapshot()
-	if state.Schedule == nil || len(state.Schedule.Weeks) == 0 {
-		return p.preseasonProvider().Snapshot(ctx, now)
+	var wk ScheduleWeek
+	var ok bool
+	if state.Schedule != nil {
+		wk, ok = scheduleWeekByNumber(*state.Schedule, week)
 	}
-	wk, ok := scheduleWeekByNumber(*state.Schedule, week)
+	if !ok && state.Playoffs != nil && effectivePlayoffStatus(*state.Playoffs) == PlayoffStatusPublished {
+		if pw := playoffWeekSchedule(state.Playoffs, week); pw != nil {
+			wk = *pw
+			ok = true
+		}
+	}
 	if !ok {
+		hasSchedule := state.Schedule != nil && len(state.Schedule.Weeks) > 0
+		hasPlayoffs := state.Playoffs != nil && effectivePlayoffStatus(*state.Playoffs) == PlayoffStatusPublished
+		if !hasSchedule && !hasPlayoffs {
+			return p.preseasonProvider().Snapshot(ctx, now)
+		}
 		return LiveSnapshot{}, fmt.Errorf("week %d is not in the persisted season schedule", week)
 	}
 	stateLabel, statusLabel, clockLabel, slateLine := p.weekState(week, wk.Matchups, now)

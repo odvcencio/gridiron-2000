@@ -118,7 +118,7 @@ func currentTTLTable() []ttlRule {
 			// most once a day: blitz_source.go's refreshSchedulesIfDue
 			// refetches it on a 24h-per-slate cadence. This is the
 			// fallback for that path only — ttlForEntry intercepts the
-			// live regular-season scoreboard query (seasonType=reg)
+			// live scoreboard queries (seasonType=reg and seasonType=post)
 			// before this rule is ever consulted, so a live poller tick
 			// can never be served a stale schedule-cadence response; see
 			// its own doc comment.
@@ -160,17 +160,21 @@ func ttlFor(path string) time.Duration {
 }
 
 // isRegularSeasonScoreboardQuery reports whether a getNFLGamesForWeek
-// query string is the live poller's own regular-season scoreboard call
-// (internal/livescore Poller.listingsFor, always seasonType=reg) as
-// opposed to Blitz's preseason schedule call (seasonType=pre): the two
-// share one Tank01 endpoint but need very different cache lifetimes —
-// see ttlForEntry.
+// query string is the live poller's own scoreboard call
+// (internal/livescore Poller.listingsFor, always seasonType=reg, and
+// its postseason counterpart, seasonType=post) as opposed to Blitz's
+// preseason schedule call (seasonType=pre): the two share one Tank01
+// endpoint but need very different cache lifetimes — see ttlForEntry.
 func isRegularSeasonScoreboardQuery(rawQuery string) bool {
 	query, err := url.ParseQuery(rawQuery)
 	if err != nil {
 		return false
 	}
-	return query.Get("seasonType") == "reg"
+	switch query.Get("seasonType") {
+	case "reg", "post":
+		return true
+	}
+	return false
 }
 
 // ttlForEntry is ttlFor made status- and query-aware, for the two paths
@@ -181,8 +185,9 @@ func isRegularSeasonScoreboardQuery(rawQuery string) bool {
 // answer, not something to mirror).
 //
 // getNFLGamesForWeek: a regular-season query (seasonType=reg — the live
-// poller's own scoreboard tick) gets scoreboardTTL; every other query
-// (Blitz's own seasonType=pre) keeps ttlFor's 24h schedule-cadence rule.
+// poller's own scoreboard tick) or a postseason query (seasonType=post)
+// gets scoreboardTTL; every other query (Blitz's own seasonType=pre)
+// keeps ttlFor's 24h schedule-cadence rule.
 // The two callers share one Tank01 endpoint, so they were never at risk
 // of colliding on the same cache entry (the full path+query is already
 // the cache key, ServeHTTP) — only of sharing one flat TTL rule that fit

@@ -64,6 +64,9 @@
     "divisionWinnersFirst": true,
     "reseed": true,
     "consolation": false,
-    "toiletBowl": false
+    "toiletBowl": false,
+    "bestOfWorst": "",
+    "bestOfWorstWeeks": 2,
+    "thirdPlace": false
   }
 }

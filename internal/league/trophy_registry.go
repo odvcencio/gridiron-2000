@@ -72,6 +72,8 @@ var trophyRegistry = []TrophyDef{
 	{Kind: "brick_wall_gold", Title: "Brick Wall · Gold", Description: "A defensive stand helps win the week.", Category: "week", Scope: "week", Team: true, Special: true, Position: "DST", Tier: TrophyTier{"gold", 15}, Rule: "Earn Brick Wall in a week your fantasy team wins. A tie or bye does not qualify. Everyone qualifying earns it.", Evaluate: ruleBrickWallGold},
 	{Kind: "waiver_hero", Title: "Waiver-wire Hero", Description: "Turn pickups into starting points.", Category: "manager", Scope: "season", Season: true, Team: true, Rule: "Most actual starter points from your waiver or free-agent additions over closed weeks. Only points after the latest qualifying acquisition count; trades do not count. Complete scoring data required. Positive totals only; exact ties share it.", Evaluate: ruleWaiverHero},
 	{Kind: "iron_manager", Title: "Iron Manager", Description: "Keep every starting slot filled.", Category: "manager", Scope: "season", Season: true, Team: true, Rule: "Fill every starter slot in every closed week played while you hold the seat. Earned only when the season is complete and every scheduled week is closed. At least one played week required. Everyone qualifying earns it.", Evaluate: ruleIronManager},
+	{Kind: "playoff_champion", Title: "League Champion", Description: "Win the championship bracket.", Category: "season", Scope: "season", Season: true, Team: true, Rule: "Win the published championship bracket.", Evaluate: rulePlayoffChampion},
+	{Kind: "best_of_the_worst", Title: "Best of the Worst", Description: "Top the two-week Best of the Worst standings.", Category: "season", Scope: "season", Season: true, Team: true, Rule: "Finish first in the published Best of the Worst two-week standings.", Evaluate: ruleBestOfWorst},
 }
 
 func (d TrophyDef) visible(roster RosterPreset) bool {
@@ -208,6 +210,80 @@ func ruleHotStreak(c *trophyContext) trophyResult {
 func ruleBestPicker(c *trophyContext) trophyResult     { return legacyTrophy(c, trophyBestPicker) }
 func ruleBestWeek(c *trophyContext) trophyResult       { return legacyTrophy(c, trophyBestWeek) }
 func ruleMostWeeklyWins(c *trophyContext) trophyResult { return legacyTrophy(c, trophyMostWeeklyWins) }
+func rulePlayoffChampion(c *trophyContext) trophyResult {
+	if c == nil || c.state.Playoffs == nil || effectivePlayoffStatus(*c.state.Playoffs) != PlayoffStatusPublished || c.state.Playoffs.ChampionTeamID == "" {
+		return trophyResult{}
+	}
+	finalChampWeek := 0
+	for _, matchup := range c.state.Playoffs.Matchups {
+		if matchup.Bracket == "championship" && matchup.Week > finalChampWeek {
+			finalChampWeek = matchup.Week
+		}
+	}
+	if finalChampWeek == 0 {
+		for _, matchup := range c.state.Playoffs.Matchups {
+			if matchup.Week > finalChampWeek {
+				finalChampWeek = matchup.Week
+			}
+		}
+	}
+	if finalChampWeek == 0 {
+		for _, wk := range c.closed {
+			if wk.Week > finalChampWeek {
+				finalChampWeek = wk.Week
+			}
+		}
+	}
+	return trophyResult{Wins: []trophyWin{{Kind: "playoff_champion", EarnedWeek: finalChampWeek, Owner: c.state.Playoffs.ChampionTeamID, Value: "Playoff champion"}}}
+}
+func ruleBestOfWorst(c *trophyContext) trophyResult {
+	if c == nil || c.state.Playoffs == nil || effectivePlayoffStatus(*c.state.Playoffs) != PlayoffStatusPublished || c.state.Playoffs.BestOfWorst == nil || !c.state.Playoffs.BestOfWorst.Final || c.state.Playoffs.BestOfWorst.WinnerTeamID == "" {
+		return trophyResult{}
+	}
+	bow := c.state.Playoffs.BestOfWorst
+	total := 0.0
+	for _, standing := range bow.Standings {
+		if standing.TeamID != bow.WinnerTeamID {
+			continue
+		}
+		total = standing.TotalScore
+		if total == 0 && len(standing.WeekScores) > 0 {
+			total = 0
+			for _, score := range standing.WeekScores {
+				total += score
+			}
+		}
+		break
+	}
+	lastBowWeek := 0
+	for _, wk := range bow.Weeks {
+		if wk > lastBowWeek {
+			lastBowWeek = wk
+		}
+	}
+	if lastBowWeek == 0 {
+		for _, wk := range bow.FinalWeeks {
+			if wk > lastBowWeek {
+				lastBowWeek = wk
+			}
+		}
+	}
+	if lastBowWeek == 0 {
+		for _, matchup := range c.state.Playoffs.Matchups {
+			if matchup.Week > lastBowWeek {
+				lastBowWeek = matchup.Week
+			}
+		}
+	}
+	if lastBowWeek == 0 {
+		for _, wk := range c.closed {
+			if wk.Week > lastBowWeek {
+				lastBowWeek = wk.Week
+			}
+		}
+	}
+	return trophyResult{Wins: []trophyWin{{Kind: "best_of_the_worst", EarnedWeek: lastBowWeek, Owner: bow.WinnerTeamID, Value: fmt.Sprintf("%.1f pts (2-week total)", total)}}}
+}
 
 // historyAtClose keeps roster replay on the same side of the close boundary
 // as the pinned lineup. Legacy closes fall back to the transaction's week.

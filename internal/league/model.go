@@ -136,6 +136,60 @@ type BlitzEntry struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+// PlayoffDFSEntry is one member's Playoff DFS lineup for a slate: Slots maps
+// a DFS roster slot to a player ID. It is the persisted counterpart to the
+// in-memory PlayoffDFSSnapshot feed below.
+type PlayoffDFSEntry struct {
+	Email     string            `json:"email"`
+	Slots     map[string]string `json:"slots"`
+	UpdatedAt time.Time         `json:"updated_at"`
+}
+
+// PlayoffDFSGame is one real NFL game in a Playoff DFS slate, supplied by
+// the Playoff DFS source (the BlitzGame precedent in blitz.go).
+type PlayoffDFSGame struct {
+	ID            string
+	Slate         string
+	Week          int
+	Away          string
+	Home          string
+	AwayScore     int
+	HomeScore     int
+	Kickoff       time.Time
+	Final         bool
+	ScoresPresent bool
+}
+
+// PlayoffDFSHealth is the Playoff DFS source's provenance and freshness
+// summary, mirroring BlitzHealth (blitz_health.go).
+type PlayoffDFSHealth struct {
+	Enabled     bool      `json:"enabled"`
+	State       string    `json:"state"`
+	ActiveSlate string    `json:"activeSlate"`
+	LastAttempt time.Time `json:"lastAttempt,omitzero"`
+	LastSuccess time.Time `json:"lastSuccess,omitzero"`
+	SafeError   string    `json:"safeError,omitempty"`
+	SourceNote  string    `json:"sourceNote,omitempty"`
+	GameCount   int       `json:"gameCount"`
+	FinalGames  int       `json:"finalGames"`
+}
+
+// PlayoffDFSSnapshot is the Playoff DFS feed's current state: the known
+// slate games and every tracked player's normalized stat line. Stats is
+// keyed slate ID -> player ID -> stat key -> value, the same shape
+// BlitzSnapshot uses.
+type PlayoffDFSSnapshot struct {
+	Version int64
+	Season  int
+	Games   []PlayoffDFSGame
+	Stats   map[string]map[string]map[string]float64
+	Health  PlayoffDFSHealth
+}
+
+// PlayoffDFSSource returns the current Playoff DFS snapshot from memory;
+// like BlitzSource, it must not perform network work.
+type PlayoffDFSSource func() PlayoffDFSSnapshot
+
 // GameInfo is one real NFL game supplied by the schedule source.
 type GameInfo struct {
 	ID                string
@@ -270,6 +324,13 @@ type PersistedState struct {
 	// 2 — the Pickems precedent (F10): a nil map decodes safely on an old
 	// file, and the store normalizes it in load/NewStore/cloneState.
 	BlitzEntries map[string]map[string]BlitzEntry `json:"blitzEntries,omitempty"`
+	// PlayoffDFSEntries maps slate ID to owner email to that owner's
+	// Playoff DFS entry. It persists through colScalars' kv-backed set
+	// (sqlstore.go), like TradeBlock/Watchlists: a plain additive map, so
+	// old state files and databases simply have no entries and no
+	// schema-version or SQL migration change is needed. The store
+	// normalizes it in load/NewStore/cloneState.
+	PlayoffDFSEntries map[string]map[string]PlayoffDFSEntry `json:"playoff_dfs_entries,omitempty"`
 
 	// Clock state. Zero values mean: no clock armed, not paused, env
 	// default duration. Old state files decode to exactly that, so the

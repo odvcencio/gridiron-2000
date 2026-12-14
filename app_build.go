@@ -624,6 +624,7 @@ var csrfFailurePageNames = map[string]string{
 	"/trophies":    "the Trophy Case",
 	"/draft":       "the Draft",
 	"/blitz":       "Preseason Blitz",
+	"/dfs":         "Playoff Blitz",
 	"/wire":        "the Signal Wire",
 	"/activity":    "Activity",
 	"/locker":      "the Locker Room",
@@ -913,6 +914,9 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	league.Default().SetInjuryReportReady(func() bool { return openStats.Status().Injuries.Rows > 0 })
 	rt.starters = append(rt.starters, func(ctx context.Context) {
 		startBlitzPoller(ctx, fantasyPool, league.Default())
+	})
+	rt.starters = append(rt.starters, func(ctx context.Context) {
+		startPlayoffDFSPoller(ctx, openStats, fantasyPool, league.Default())
 	})
 	// startBlitzPre1 attaches its loading snapshot before it backgrounds the
 	// handful of REST calls against already-final games, so first render can
@@ -1345,7 +1349,8 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 			// Blitz is an optional upstream dependency: expose its bounded,
 			// safe provenance without making a Tank01 outage look like a
 			// process-readiness failure.
-			"blitz": blitzHealthPayload(blitzHealth),
+			"blitz":      blitzHealthPayload(blitzHealth),
+			"playoffDFS": league.Default().PlayoffDFSHealth(),
 			"app":   appName,
 			// "version" is the Gridiron release, not the GoSX framework
 			// version. Keeping the framework version adjacent makes runtime

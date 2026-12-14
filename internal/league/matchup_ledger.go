@@ -836,24 +836,44 @@ func lineupHasProjectableStarter(lineup EffectiveLineup) bool {
 // yet.
 func (s *Service) teamCurrentMatchupCard(state PersistedState, teamID string, week int, deadline LineupDeadlineView, projectionByID map[string]Player, projectionAvailable bool) map[string]any {
 	out := map[string]any{
-		"has_matchup":      false,
-		"is_bye":           false,
-		"opponent":         map[string]any{},
-		"proj_mine":        "",
-		"proj_theirs":      "",
-		"win_prob":         "",
-		"has_kickoff":      false,
-		"kickoff_exact":    "",
-		"kickoff_relative": "",
-		"kickoff_timezone": "",
-		"href":             matchupWeekHref(week),
-		"schedule_fact":    "The schedule has not been published yet.",
+		"has_matchup":         false,
+		"is_bye":              false,
+		"is_playoff":          false,
+		"round_label":         "",
+		"is_best_of_worst":    false,
+		"best_of_worst_rank":  0,
+		"best_of_worst_total": "",
+		"best_of_worst_gap":   "",
+		"best_of_worst_weeks": "",
+		"opponent":            map[string]any{},
+		"proj_mine":           "",
+		"proj_theirs":         "",
+		"win_prob":            "",
+		"has_kickoff":         false,
+		"kickoff_exact":       "",
+		"kickoff_relative":    "",
+		"kickoff_timezone":    "",
+		"href":                matchupWeekHref(week),
+		"schedule_fact":       "The schedule has not been published yet.",
 	}
-	if state.Schedule == nil || len(state.Schedule.Weeks) == 0 {
-		return out
+	var wk ScheduleWeek
+	hasWeek := false
+	if state.Schedule != nil && len(state.Schedule.Weeks) > 0 {
+		wk, hasWeek = scheduleWeekByNumber(*state.Schedule, week)
 	}
-	wk, ok := scheduleWeekByNumber(*state.Schedule, week)
-	if !ok {
+	if !hasWeek {
+		if pw := playoffWeekSchedule(state.Playoffs, week); pw != nil {
+			wk = *pw
+			hasWeek = true
+		}
+	}
+	if !hasWeek {
+		if bowOut, ok := s.teamBestOfWorstCard(state, teamID, week, out); ok {
+			return bowOut
+		}
+		if state.Schedule == nil || len(state.Schedule.Weeks) == 0 {
+			return out
+		}
 		out["schedule_fact"] = fmt.Sprintf("Week %d is not on the published schedule.", week)
 		return out
 	}
@@ -887,6 +907,10 @@ func (s *Service) teamCurrentMatchupCard(state PersistedState, teamID string, we
 		mineHasProjection := projectionAvailable && TeamStartersProjectionKnown(mineLineup)
 		theirsHasProjection := projectionAvailable && TeamStartersProjectionKnown(theirsLineup)
 		out["has_matchup"] = true
+		if _, roundLabel := playoffMatchupMeta(state.Playoffs, m.ID); roundLabel != "" {
+			out["is_playoff"] = true
+			out["round_label"] = roundLabel
+		}
 		out["opponent"] = s.teamMap(opponent)
 		// record (F27, J4 console gap-audit): teamMap's default "record"
 		// is the static seed placeholder (model.go); currentTeamRecord
@@ -905,8 +929,55 @@ func (s *Service) teamCurrentMatchupCard(state PersistedState, teamID string, we
 		}
 		return out
 	}
+	if bowOut, ok := s.teamBestOfWorstCard(state, teamID, week, out); ok {
+		return bowOut
+	}
 	out["schedule_fact"] = fmt.Sprintf("No matchup is published for week %d.", week)
 	return out
+}
+
+func (s *Service) teamBestOfWorstCard(state PersistedState, teamID string, week int, out map[string]any) (map[string]any, bool) {
+	if state.Playoffs == nil || effectivePlayoffStatus(*state.Playoffs) != PlayoffStatusPublished {
+		return nil, false
+	}
+	active, rank, total, leaderTotal, _ := teamBestOfWorstStatus(state.Playoffs, teamID, week)
+	if !active {
+		return nil, false
+	}
+	bow := bestOfWorstLiveView(s, state, *state.Playoffs, s.clock())
+	totalText := fmt.Sprintf("%.1f", total)
+	gapVal := leaderTotal - total
+	if gapVal < 0 {
+		gapVal = 0
+	}
+	gapText := fmt.Sprintf("%.1f", gapVal)
+	if rows, ok := bow["standings"].([]map[string]any); ok {
+		for _, row := range rows {
+			if fmt.Sprint(row["team_id"]) == teamID {
+				if r, ok := row["rank"].(int); ok && r > 0 {
+					rank = r
+				}
+				if sTotal, ok := row["total_text"].(string); ok && sTotal != "" {
+					totalText = sTotal
+				}
+				if sGap, ok := row["gap_text"].(string); ok && sGap != "" {
+					gapText = sGap
+				}
+				break
+			}
+		}
+	}
+	weeksLabel := fmt.Sprint(bow["weeks_label"])
+	out["is_playoff"] = true
+	out["is_best_of_worst"] = true
+	out["round_label"] = "Best of the Worst"
+	out["best_of_worst_rank"] = rank
+	out["best_of_worst_total"] = totalText
+	out["best_of_worst_gap"] = gapText
+	out["best_of_worst_weeks"] = weeksLabel
+	out["href"] = "/playoffs#best-of-worst"
+	out["schedule_fact"] = fmt.Sprintf("Best of the Worst (%s cumulative) · Rank #%d · %s pts.", weeksLabel, rank, totalText)
+	return out, true
 }
 
 func scoreTeamFromLedger(team Team, ledger TeamWeekLedger) ScoreTeam {

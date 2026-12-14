@@ -23,6 +23,8 @@ var pageLabelEntries = []struct {
 	{"/trophies", "the Trophy Case"},
 	{"/pickem", "Pick'em HQ"},
 	{"/matchups", "Matchups"},
+	{"/playoffs", "Playoffs"},
+	{"/dfs", "Playoff Blitz"},
 	{"/blitz", "Preseason Blitz"},
 	{"/wire", "the Signal Wire"},
 	{"/activity", "Activity"},

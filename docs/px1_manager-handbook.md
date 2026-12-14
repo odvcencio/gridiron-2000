@@ -750,6 +750,7 @@ The table is derived from the executable glossary entries and keeps each related
 | audit |  | Evidence trail explaining a consequential change. | `/activity` |
 | authoritative ledger |  | A complete final starter-scoring ledger accepted as the source for weekly advancement. | `/admin` |
 | autopick |  | This is the app picking for your team from its shared seat board, or the best player left. AUTO selects the seat board's first available target, then best available. | `/board` |
+| Best of the Worst | bow | A cumulative-points postseason race (not head-to-head) across two playoff weeks so eliminated or non-playoff teams compete through the end of the fantasy season. | `/admin` |
 | Big Board | draft board, queue | This is your team's private ranked player list. One durable order belongs to the team seat, so the primary manager and co-manager use the same board; AUTO reads that order first. | `/board` |
 | bracket provenance |  | The final-standings snapshot, source state, capture time, and tie-break order behind a bracket. | `/admin` |
 | bye |  | This is a bracket slot that skips a game because no opponent is left. A bracket slot that advances its seeded team without an opponent score. | `/admin` |
@@ -796,6 +797,7 @@ The table is derived from the executable glossary entries and keeps each related
 | player |  | A canonical football participant in the pool. | `/players` |
 | player pool |  | This is every player the league can draft or add. Source-backed players available to the league. | `/players` |
 | Players |  | Route showing pool, free agents, waivers, and claims. | `/players` |
+| Playoff Blitz | playoff dfs, postseason dfs | A four-round postseason DFS contest (Wild Card, Divisional, Conference, and Super Bowl) open to every signed-in league member with nine lineup slots (QB, RB1, RB2, WR1, WR2, TE, FLEX, K, DST) and per-round team stack caps. | `/blitz` |
 | playoff preview |  | A commissioner-only bracket candidate; preview is not publication. | `/admin` |
 | playoff truth |  | This is the one official playoff bracket every manager sees. The one persisted bracket projection shared by member and commissioner surfaces. | `/admin` |
 | Preseason Blitz |  | Bounded preseason side contest with its own slate and locks. | `/blitz` |

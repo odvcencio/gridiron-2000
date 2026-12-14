@@ -82,6 +82,28 @@ func runtimeProjection() map[string]any {
 }
 
 func postseasonHelpNote(cfg league.PlayoffConfig) string {
+	if cfg.BestOfWorst == "round1-losers" && cfg.TeamCount > 0 {
+		weeks := cfg.BestOfWorstWeeks
+		if weeks <= 0 {
+			weeks = 2
+		}
+		note := fmt.Sprintf("Top %d teams start playoffs in Week %d. Round 1 losers play Best of the Worst (most cumulative points over %d weeks, not head-to-head).", cfg.TeamCount, cfg.StartWeek, weeks)
+		if cfg.ThirdPlace {
+			note += " Semifinal losers play for 3rd place."
+		}
+		return note + " Open Playoffs for the bracket and standings."
+	}
+	if cfg.BestOfWorst == "non-playoff" && cfg.TeamCount > 0 {
+		weeks := cfg.BestOfWorstWeeks
+		if weeks <= 0 {
+			weeks = 2
+		}
+		note := fmt.Sprintf("Top %d teams start playoffs in Week %d, while non-playoff teams compete in Best of the Worst (most cumulative points over %d weeks, not head-to-head).", cfg.TeamCount, cfg.StartWeek, weeks)
+		if cfg.ThirdPlace {
+			note += " Semifinal losers play for 3rd place."
+		}
+		return note + " Open Playoffs for the bracket and standings."
+	}
 	if cfg.TeamCount == 8 && cfg.StartWeek == 15 && cfg.RoundLengthWeeks == 1 &&
 		cfg.Qualification == "top-record" && cfg.Byes == 0 && !cfg.DivisionWinnersFirst &&
 		cfg.Reseed && cfg.Consolation && !cfg.ToiletBowl &&
@@ -89,7 +111,7 @@ func postseasonHelpNote(cfg league.PlayoffConfig) string {
 		return "All 8 teams qualify by record. Ties use head-to-head, points for, Pick'em, then seeded draw. Week 15 has quarterfinals. Week 16 has reseeded championship semifinals and losers-bracket semifinals. Week 17 has the championship and losers-bracket final. There are no byes or toilet bowl."
 	}
 	if cfg.TeamCount > 0 {
-		return fmt.Sprintf("This league's playoff rules start in Week %d with %d teams; Matchups shows the published bracket.", cfg.StartWeek, cfg.TeamCount)
+		return fmt.Sprintf("This league's playoff rules start in Week %d with %d teams; Playoffs shows the published bracket.", cfg.StartWeek, cfg.TeamCount)
 	}
 	return "No postseason format is configured."
 }

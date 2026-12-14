@@ -42,6 +42,9 @@ func reconcileIdentityState(state *PersistedState, resolver identity.Resolver) (
 	if err := reconcileBlitzEntries(state, resolver); err != nil {
 		return false, err
 	}
+	if err := reconcilePlayoffDFSEntries(state, resolver); err != nil {
+		return false, err
+	}
 	if err := reconcileNotifyPrefs(state, resolver); err != nil {
 		return false, err
 	}
@@ -266,6 +269,59 @@ func sameBlitzPlayers(left, right BlitzEntry) bool {
 	return reflect.DeepEqual(left.Players, right.Players)
 }
 
+// reconcilePlayoffDFSEntries folds Playoff DFS owners onto their canonical
+// identity, the same way reconcileBlitzEntries folds Blitz owners. The
+// stored shape is slate -> owner -> entry (the Blitz shape is owner ->
+// slate), so the outer loop is over slates here. When two aliases of one
+// person both hold an entry for the same slate there is no conflict to
+// refuse — the entry with the newer UpdatedAt wins, deterministically:
+// slates and raw owner keys are visited in sorted order, so an exact
+// UpdatedAt tie keeps the first entry in that order. The winning entry's
+// Email is rewritten to the canonical owner, matching its new map key.
+func reconcilePlayoffDFSEntries(state *PersistedState, resolver identity.Resolver) error {
+	out := make(map[string]map[string]PlayoffDFSEntry, len(state.PlayoffDFSEntries))
+	slates := make([]string, 0, len(state.PlayoffDFSEntries))
+	for slate := range state.PlayoffDFSEntries {
+		slates = append(slates, slate)
+	}
+	sort.Strings(slates)
+	for _, slate := range slates {
+		byOwner := state.PlayoffDFSEntries[slate]
+		rawOwners := make([]string, 0, len(byOwner))
+		for raw := range byOwner {
+			rawOwners = append(rawOwners, raw)
+		}
+		sort.Strings(rawOwners)
+		for _, raw := range rawOwners {
+			entry := byOwner[raw]
+			rawOwner := raw
+			if strings.TrimSpace(rawOwner) == "" {
+				rawOwner = entry.Email
+			}
+			owner := resolver.Resolve(rawOwner)
+			candidate := clonePlayoffDFSEntry(entry)
+			candidate.Email = owner
+			if out[slate] == nil {
+				out[slate] = map[string]PlayoffDFSEntry{}
+			}
+			if previous, exists := out[slate][owner]; !exists || candidate.UpdatedAt.After(previous.UpdatedAt) {
+				out[slate][owner] = candidate
+			}
+		}
+	}
+	state.PlayoffDFSEntries = out
+	return nil
+}
+
+func clonePlayoffDFSEntry(entry PlayoffDFSEntry) PlayoffDFSEntry {
+	slots := make(map[string]string, len(entry.Slots))
+	for slot, playerID := range entry.Slots {
+		slots[slot] = playerID
+	}
+	entry.Slots = slots
+	return entry
+}
+
 func reconcileNotifyPrefs(state *PersistedState, resolver identity.Resolver) error {
 	out := make(map[string]map[string]bool, len(state.NotifyPrefs))
 	for raw, prefs := range state.NotifyPrefs {
@@ -321,5 +377,6 @@ func identityStateCollections() []collectionID {
 		colNotifyPrefs,
 		colAnnouncements,
 		colSentLog,
+		colScalars,
 	}
 }

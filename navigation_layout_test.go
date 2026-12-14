@@ -369,25 +369,26 @@ func railIndexPrefix(tradesShown bool, index string) string {
 
 func expectedNavigationGroups(viewer navigationViewerFixture) []renderedNavigationGroup {
 	tradesShown := viewer.hasSeat || viewer.commissioner
-	gameDay := []string{"/draft|" + railIndexPrefix(tradesShown, "08") + "Draft"}
+	gameDay := []string{"/draft|" + railIndexPrefix(tradesShown, "09") + "Draft"}
 	if viewer.draftComplete {
-		gameDay = append(gameDay, "/draft/results|"+railIndexPrefix(tradesShown, "09")+"Draft results")
+		gameDay = append(gameDay, "/draft/results|"+railIndexPrefix(tradesShown, "10")+"Draft results")
 	}
-	gameDay = append(gameDay, "/blitz|"+railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 10))+"Preseason Blitz")
+	gameDay = append(gameDay, "/blitz|"+railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 11))+"Preseason Blitz")
+	gameDay = append(gameDay, "/dfs|"+railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 12))+"Playoff Blitz")
 	groups := []renderedNavigationGroup{
-		{Name: "today", Links: []string{"/|01 Home", "/pickem|02 Pick'em", "/matchups|03 Matchups"}},
+		{Name: "today", Links: []string{"/|01 Home", "/pickem|02 Pick'em", "/matchups|03 Matchups", "/playoffs|04 Playoffs"}},
 		{Name: "my-team"},
 		{Name: "game-day", Links: gameDay},
 		{Name: "league", Links: []string{
-			"/wire|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 11)) + "Signal Wire",
-			"/activity|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 12)) + "Activity",
-			"/locker|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 13)) + "Locker Room",
-			"/scoring|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 14)) + "Rules & scoring",
-			"/trophies|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 15)) + "Trophies",
+			"/wire|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 13)) + "Signal Wire",
+			"/activity|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 14)) + "Activity",
+			"/locker|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 15)) + "Locker Room",
+			"/scoring|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 16)) + "Rules & scoring",
+			"/trophies|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 17)) + "Trophies",
 		}},
 		{Name: "help", Links: []string{
-			"/guide|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 16)) + "Manager guide",
-			"/help|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 17)) + "Help center",
+			"/guide|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 18)) + "Manager guide",
+			"/help|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 19)) + "Help center",
 		}},
 	}
 	team := &groups[1].Links
@@ -400,9 +401,9 @@ func expectedNavigationGroups(viewer navigationViewerFixture) []renderedNavigati
 		// fixture is exactly this — a seatless commissioner — and pins
 		// the rail's own fixed height, which the disabled item's extra
 		// line would otherwise overflow).
-		*team = append(*team, "/team|04 Team terminal")
+		*team = append(*team, "/team|05 Team terminal")
 	case viewer.seatsOpen && viewer.canClaimSeat:
-		*team = append(*team, "/join|04 Join a team")
+		*team = append(*team, "/join|05 Join a team")
 	default:
 		// F5: a non-commissioner viewer with no seat and no open,
 		// claimable seat gets a disabled Team terminal item (a <div>,
@@ -415,18 +416,18 @@ func expectedNavigationGroups(viewer navigationViewerFixture) []renderedNavigati
 		// non-commissioner viewer with no seat, so it only appears in
 		// this <a>-only extraction once a seat is held or the viewer is
 		// the commissioner.
-		*team = append(*team, "/board|05 Big Board")
+		*team = append(*team, "/board|06 Big Board")
 	}
 	if viewer.hasSeat || viewer.signedIn {
-		*team = append(*team, "/players|06 Player pool")
+		*team = append(*team, "/players|07 Player pool")
 	}
 	if viewer.hasSeat || viewer.commissioner {
-		*team = append(*team, "/trades|07 Trades")
+		*team = append(*team, "/trades|08 Trades")
 	}
 	if viewer.commissioner {
 		groups = append(groups, renderedNavigationGroup{Name: "commissioner", Links: []string{
-			"/commissioner|" + railIndex(viewer.draftComplete, 18) + " All leagues",
-			"/admin|" + railIndex(viewer.draftComplete, 19) + " League settings",
+			"/commissioner|" + railIndex(viewer.draftComplete, 20) + " All leagues",
+			"/admin|" + railIndex(viewer.draftComplete, 21) + " League settings",
 		}})
 	}
 	return groups
@@ -819,7 +820,7 @@ func TestPrimaryNavigationAttentionDotOffWithoutSeat(t *testing.T) {
 		if hasClass(link, "navigation-link--hot") {
 			t.Errorf("trades link %d carries navigation-link--hot for a seatless viewer", index)
 		}
-		if got, want := descendantText(link), "07 Trades"; got != want {
+		if got, want := descendantText(link), "08 Trades"; got != want {
 			t.Errorf("trades link %d text = %q, want plain %q", index, got, want)
 		}
 	}

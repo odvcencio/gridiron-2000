@@ -130,7 +130,7 @@ func expectedStorePersistMutators() map[persistCallerID]struct{} {
 		"ResetDraft", "ResetLeague", "SetDraftAtOverride", "SetTeamName", "ResetTeamName", "SetDraftOrder", "DrawDraftOrder",
 		"TrimUnclaimedSeatsConfirmed", "SetScoringValue", "ResetScoring", "InitReceptionFromScoringFormat",
 		"BoardAdd", "BoardMove", "BoardMoveTo", "BoardRemove", "BoardClear", "BoardRemoveTaken",
-		"SetPickem", "BackfillPickemEnteredAt", "BlitzSetEntry", "FirstSend", "FirstSendBatch",
+		"SetPickem", "BackfillPickemEnteredAt", "BlitzSetEntry", "PlayoffDFSSetEntry", "FirstSend", "FirstSendBatch",
 		"PruneSentLog", "SetNotifyPref", "SetUIPreference", "SetSchedule", "SetScheduleWeek",
 		"SetScheduleWeekWithLineups", "SetPhase", "SetPlayoffs",
 		"SetRosterOverride", "ClearRosterOverride", "SetLineupSlot",
@@ -163,7 +163,7 @@ func expectedStorePersistMutators() map[persistCallerID]struct{} {
 	for _, name := range []string{"placeInZoneWithAuthority", "clearZoneWithAuthority", "activateFromIRWithDropAuthority", "AutoCutHealedIR"} {
 		expected[persistCallerID{file: "zones.go", receiver: "(*Store)", function: name}] = struct{}{}
 	}
-	for _, name := range []string{"SetPlayoffPreview", "PublishPlayoffPreview", "AdvancePublishedPlayoffRound", "CorrectPublishedPlayoff"} {
+	for _, name := range []string{"SetPlayoffPreview", "PublishPlayoffPreview", "AdvancePublishedPlayoffRound", "AdvancePublishedPlayoffWithLedger", "CorrectPublishedPlayoff"} {
 		expected[persistCallerID{file: "postseason.go", receiver: "(*Store)", function: name}] = struct{}{}
 	}
 	expected[persistCallerID{file: "commissioner_event.go", receiver: "(*Store)", function: "RecordCommissionerEvent"}] = struct{}{}

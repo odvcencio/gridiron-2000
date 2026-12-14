@@ -129,6 +129,25 @@ type ActionCenterWaiverFacts struct {
 	HasDeskNextRun bool
 }
 
+type ActionCenterPlayoffDFSFacts struct {
+	Enabled     bool
+	Active      bool
+	SlateCode   string
+	SlateLabel  string
+	FilledSlots int
+	TotalSlots  int
+	NextLock    time.Time
+	HasNextLock bool
+}
+
+type ActionCenterPlayoffFacts struct {
+	InBestOfWorst    bool
+	BestOfWorstRank  int
+	BestOfWorstTotal string
+	BestOfWorstWeeks string
+	HasPlayoffHub    bool
+}
+
 // ActionCenterFacts is the service-to-pure-model boundary. BuildActionCenter
 // performs no store, clock, or request access.
 type ActionCenterFacts struct {
@@ -179,6 +198,8 @@ type ActionCenterFacts struct {
 	IR                        ActionCenterIRFacts
 	Trades                    ActionCenterTradeFacts
 	Waivers                   ActionCenterWaiverFacts
+	PlayoffDFS                ActionCenterPlayoffDFSFacts
+	PlayoffMode               ActionCenterPlayoffFacts
 }
 
 type ActionCenterAction struct {
@@ -236,6 +257,9 @@ func BuildActionCenter(f ActionCenterFacts) ActionCenter {
 	if a := entryAction(f); a != nil {
 		actions = append(actions, *a)
 	}
+	if f.Admitted && f.PlayoffDFS.Active && f.PlayoffDFS.TotalSlots > 0 {
+		actions = append(actions, playoffDFSAction(f))
+	}
 	if f.HasSeat {
 		if a := draftAction(f); a.ID != "" {
 			actions = append(actions, a)
@@ -252,6 +276,9 @@ func BuildActionCenter(f ActionCenterFacts) ActionCenter {
 			if a := waiverAction(f); a != nil {
 				actions = append(actions, *a)
 			}
+		}
+		if c.Stage == ActionCenterPlayoffs {
+			actions = append(actions, playoffHubActions(f)...)
 		}
 		actions = append(actions, preparationActions(f)...)
 	}
@@ -401,6 +428,50 @@ func lineupAction(f ActionCenterFacts) *ActionCenterAction {
 		return &ActionCenterAction{ID: "lineup", Priority: ActionCenterPriorityDeadline, PriorityLabel: "BEFORE KICKOFF", Label: "Fix your lineup", Detail: detail, Href: href, DueAt: f.Lineup.FirstKickoff, HasDueAt: f.Lineup.HasFirstKickoff, DueLabel: "PLAYER LOCK", Urgent: true, Primary: true}
 	}
 	return &ActionCenterAction{ID: "lineup-review", Priority: ActionCenterPriorityStable, PriorityLabel: actionCenterLabelOnTrack, Label: "Review your lineup", Detail: fmt.Sprintf("Week %d starters and bench are ready to review.", week), Href: href}
+}
+
+func playoffDFSAction(f ActionCenterFacts) ActionCenterAction {
+	href := "/dfs"
+	if strings.TrimSpace(f.PlayoffDFS.SlateCode) != "" {
+		href += "?slate=" + f.PlayoffDFS.SlateCode
+	}
+	label := f.PlayoffDFS.SlateLabel
+	if label == "" {
+		label = "Playoff Blitz"
+	}
+	if f.PlayoffDFS.FilledSlots < f.PlayoffDFS.TotalSlots {
+		return ActionCenterAction{
+			ID: "playoff-dfs-entry", Priority: ActionCenterPriorityDeadline, PriorityLabel: "PLAYOFF BLITZ",
+			Label: fmt.Sprintf("Set %s DFS lineup", label),
+			Detail: fmt.Sprintf("%d of %d seats filled for %s. Open to all signed-in league members.", f.PlayoffDFS.FilledSlots, f.PlayoffDFS.TotalSlots, label),
+			Href: href, DueAt: f.PlayoffDFS.NextLock, HasDueAt: f.PlayoffDFS.HasNextLock, DueLabel: "NEXT KICKOFF", Urgent: true,
+		}
+	}
+	return ActionCenterAction{
+		ID: "playoff-dfs-review", Priority: ActionCenterPriorityStable, PriorityLabel: actionCenterLabelOnTrack,
+		Label: fmt.Sprintf("Review %s DFS lineup", label),
+		Detail: fmt.Sprintf("All %d Playoff Blitz seats are filled for %s.", f.PlayoffDFS.TotalSlots, label),
+		Href: href, DueAt: f.PlayoffDFS.NextLock, HasDueAt: f.PlayoffDFS.HasNextLock, DueLabel: "NEXT KICKOFF",
+	}
+}
+
+func playoffHubActions(f ActionCenterFacts) []ActionCenterAction {
+	out := make([]ActionCenterAction, 0, 2)
+	if f.PlayoffMode.InBestOfWorst {
+		out = append(out, ActionCenterAction{
+			ID: "playoffs-best-of-worst", Priority: ActionCenterPriorityInfo, PriorityLabel: "BEST OF THE WORST",
+			Label: "Follow Best of the Worst race",
+			Detail: fmt.Sprintf("Rank #%d (%s pts) in %s cumulative points.", f.PlayoffMode.BestOfWorstRank, f.PlayoffMode.BestOfWorstTotal, f.PlayoffMode.BestOfWorstWeeks),
+			Href: "/playoffs#best-of-worst",
+		})
+	}
+	out = append(out, ActionCenterAction{
+		ID: "playoffs-hub", Priority: ActionCenterPriorityInfo, PriorityLabel: "PLAYOFFS",
+		Label: "Open Playoff Hub",
+		Detail: "View the Championship bracket, 3rd place matchup, and Best of the Worst standings.",
+		Href: "/playoffs",
+	})
+	return out
 }
 
 // irAction asks the manager to activate an IR player who no longer

@@ -732,6 +732,7 @@ const (
 	kvPushSubscriptions       = "push_subscriptions"
 	kvNotificationOutbox      = "notification_outbox"
 	kvFinalGameStats          = "final_game_stats"
+	kvPlayoffDFSEntries       = "playoff_dfs_entries"
 )
 
 // scheduleHeader is the SeasonSchedule minus its weeks: the part that has
@@ -827,6 +828,9 @@ var collectionSpecs = [collectionCount]collectionSpec{
 			}
 			if len(st.FinalGameStats) > 0 {
 				put(kvFinalGameStats, sink.jsonValue(st.FinalGameStats))
+			}
+			if len(st.PlayoffDFSEntries) > 0 {
+				put(kvPlayoffDFSEntries, sink.jsonValue(st.PlayoffDFSEntries))
 			}
 		},
 	},
@@ -1582,6 +1586,11 @@ func loadStateFromDBMode(db *sql.DB, repairIdentity bool) (PersistedState, error
 	if raw, ok := scalars[kvFinalGameStats]; ok {
 		if err := json.Unmarshal([]byte(raw), &state.FinalGameStats); err != nil {
 			return state, fmt.Errorf("kv %s: %w", kvFinalGameStats, err)
+		}
+	}
+	if raw, ok := scalars[kvPlayoffDFSEntries]; ok {
+		if err := json.Unmarshal([]byte(raw), &state.PlayoffDFSEntries); err != nil {
+			return state, fmt.Errorf("kv %s: %w", kvPlayoffDFSEntries, err)
 		}
 	}
 	if raw, ok := scalars[kvTrimmedTeamIDs]; ok {
@@ -2487,6 +2496,9 @@ func normalizeState(state *PersistedState) {
 	}
 	if state.BlitzEntries == nil {
 		state.BlitzEntries = map[string]map[string]BlitzEntry{}
+	}
+	if state.PlayoffDFSEntries == nil {
+		state.PlayoffDFSEntries = map[string]map[string]PlayoffDFSEntry{}
 	}
 	if state.Autopick == nil {
 		state.Autopick = map[string]bool{}

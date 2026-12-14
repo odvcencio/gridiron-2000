@@ -25,6 +25,8 @@ type IdentityPreflightCounts struct {
 	PickemPicks             int `json:"pickemPicks"`
 	BlitzOwners             int `json:"blitzOwners"`
 	BlitzEntries            int `json:"blitzEntries"`
+	PlayoffDFSOwners        int `json:"playoffDFSOwners"`
+	PlayoffDFSEntries       int `json:"playoffDFSEntries"`
 	NotificationOwners      int `json:"notificationOwners"`
 	NotificationPreferences int `json:"notificationPreferences"`
 	Announcements           int `json:"announcements"`
@@ -140,6 +142,16 @@ func identityPreflightCounts(state PersistedState) IdentityPreflightCounts {
 	for _, entries := range state.BlitzEntries {
 		counts.BlitzEntries += len(entries)
 	}
+	// PlayoffDFSEntries is keyed slate -> owner -> entry, so owners are
+	// the distinct inner keys across slates, not the outer slate count.
+	playoffOwners := make(map[string]struct{})
+	for _, byOwner := range state.PlayoffDFSEntries {
+		counts.PlayoffDFSEntries += len(byOwner)
+		for owner := range byOwner {
+			playoffOwners[owner] = struct{}{}
+		}
+	}
+	counts.PlayoffDFSOwners = len(playoffOwners)
 	for _, preferences := range state.NotifyPrefs {
 		counts.NotificationPreferences += len(preferences)
 	}

@@ -14,6 +14,16 @@ import (
 // round; missing, partial, stale, unavailable, or non-final inputs fail before
 // Store.AdvancePublishedPlayoffRound can mutate the bracket.
 func (s *Service) playoffRoundResultsFromLedger(state PersistedState, truth PlayoffState, at time.Time) ([]PlayoffRoundResult, error) {
+	results, err := s.playoffRoundResultsWithLedger(state, truth, at, make(map[int]matchupStatsSnapshot), nil)
+	return results, err
+}
+
+// playoffRoundResultsWithLedger is playoffRoundResultsFromLedger plus the
+// starter pins for every scored (team, week). weekSnapshots is shared with
+// the caller so a week scored by both a bracket matchup and Best of the
+// Worst in one advancement pass reads one authoritative stat slice. pins may
+// be nil, in which case no pins are collected (the plain results path above).
+func (s *Service) playoffRoundResultsWithLedger(state PersistedState, truth PlayoffState, at time.Time, weekSnapshots map[int]matchupStatsSnapshot, pins map[int]map[string]map[string]string) ([]PlayoffRoundResult, error) {
 	maxRound := make(map[string]int)
 	for _, matchup := range truth.Matchups {
 		if matchup.Round > maxRound[matchup.Bracket] {
@@ -47,7 +57,9 @@ func (s *Service) playoffRoundResultsFromLedger(state PersistedState, truth Play
 	// in its round, so memoize the snapshot per week here too rather than
 	// taking a fresh one for every ledger build (round-2 review of commit
 	// 8a4ffea, finding 1).
-	weekSnapshots := make(map[int]matchupStatsSnapshot)
+	if weekSnapshots == nil {
+		weekSnapshots = make(map[int]matchupStatsSnapshot)
+	}
 	snapshotForWeek := func(week int) matchupStatsSnapshot {
 		snapshot, ok := weekSnapshots[week]
 		if !ok {
@@ -87,6 +99,8 @@ func (s *Service) playoffRoundResultsFromLedger(state PersistedState, truth Play
 			if err := validatePlayoffLedger(matchup.ID, week, away); err != nil {
 				return nil, err
 			}
+			s.pinPlayoffStarters(pins, state, matchup.HomeTeamID, week, at)
+			s.pinPlayoffStarters(pins, state, matchup.AwayTeamID, week, at)
 			homeTotal += home.Total
 			awayTotal += away.Total
 			if offset == 0 || home.Total > homeBest {
@@ -104,6 +118,35 @@ func (s *Service) playoffRoundResultsFromLedger(state PersistedState, truth Play
 		})
 	}
 	return results, nil
+}
+
+// pinPlayoffStarters records the effective starters for one (team, week) as
+// slot->player pins so the persisted lineup for a scored playoff week cannot
+// drift from the ledger that was actually scored. It is a pure read of the
+// supplied state snapshot; pins are only persisted if the caller goes on to
+// advance the bracket atomically.
+func (s *Service) pinPlayoffStarters(pins map[int]map[string]map[string]string, state PersistedState, teamID string, week int, at time.Time) {
+	if pins == nil || teamID == "" {
+		return
+	}
+	if pins[week] == nil {
+		pins[week] = make(map[string]map[string]string)
+	}
+	if _, done := pins[week][teamID]; done {
+		return
+	}
+	preset := CurrentRoster()
+	games := s.schedule()
+	roster, _ := s.rosterForTeam(state, teamID)
+	general, _, _ := splitRosterZones(state, teamID, roster)
+	lineup := effectiveLineupWithState(preset, general, state, teamID, week, games, at)
+	teamPins := make(map[string]string, len(lineup.Slots))
+	for _, assignment := range lineup.Slots {
+		if assignment.HasPlayer {
+			teamPins[assignment.Slot.ID] = assignment.Player.ID
+		}
+	}
+	pins[week][teamID] = teamPins
 }
 
 func validatePlayoffLedger(matchupID string, week int, ledger TeamWeekLedger) error {
@@ -139,11 +182,135 @@ func (s *Service) AdminAdvancePlayoffsFromLedger(r *http.Request, at time.Time) 
 	if state.Playoffs == nil || effectivePlayoffStatus(*state.Playoffs) != PlayoffStatusPublished {
 		return PlayoffState{}, fmt.Errorf("published playoff bracket is required before advancement")
 	}
-	results, err := s.playoffRoundResultsFromLedger(state, *state.Playoffs, at)
-	if err != nil {
-		return PlayoffState{}, err
+	truth := *state.Playoffs
+	if at.IsZero() {
+		at = s.clock()
 	}
-	advanced, err := s.store.AdvancePublishedPlayoffRound(results)
+	// Unfinished active-round H2H matchups, determined exactly as in
+	// playoffRoundResultsFromLedger (max round per bracket, not final).
+	maxRound := make(map[string]int)
+	for _, matchup := range truth.Matchups {
+		if matchup.Round > maxRound[matchup.Bracket] {
+			maxRound[matchup.Bracket] = matchup.Round
+		}
+	}
+	active := make([]PlayoffMatchup, 0)
+	for _, matchup := range truth.Matchups {
+		if matchup.Round != maxRound[matchup.Bracket] || matchup.Final {
+			continue
+		}
+		if matchup.HomeTeamID == "" || matchup.AwayTeamID == "" {
+			return PlayoffState{}, fmt.Errorf("playoff matchup %q has no opponent to score", matchup.ID)
+		}
+		active = append(active, matchup)
+	}
+	// Next unfinalized Best of the Worst week, if any.
+	nextBowWeek := 0
+	if truth.BestOfWorst != nil {
+		finalBowWeeks := make(map[int]bool, len(truth.BestOfWorst.FinalWeeks))
+		for _, week := range truth.BestOfWorst.FinalWeeks {
+			finalBowWeeks[week] = true
+		}
+		for _, week := range truth.BestOfWorst.Weeks {
+			if finalBowWeeks[week] {
+				continue
+			}
+			if nextBowWeek == 0 || week < nextBowWeek {
+				nextBowWeek = week
+			}
+		}
+	}
+	if len(active) == 0 && nextBowWeek == 0 {
+		return PlayoffState{}, fmt.Errorf("no unfinished playoff matchup is waiting for advancement")
+	}
+	roundWeeks := truth.Config.RoundLengthWeeks
+	if roundWeeks < 1 {
+		roundWeeks = 1
+	}
+	// Chronological scope: a Best of the Worst week is scored in this pass
+	// only once every H2H week up to it is also being scored. A BoW week
+	// after the last active H2H week is deferred to a later pass; with no
+	// unfinished H2H matchup, the BoW week advances alone.
+	includeBow := nextBowWeek != 0
+	if includeBow && len(active) > 0 {
+		maxEndWeek := 0
+		for _, matchup := range active {
+			if end := matchup.Week + roundWeeks - 1; end > maxEndWeek {
+				maxEndWeek = end
+			}
+		}
+		if nextBowWeek > maxEndWeek {
+			includeBow = false
+		}
+	}
+	// Shared snapshot cache so a week scored by both H2H matchups and Best
+	// of the Worst in this pass reads one authoritative stat slice.
+	weekSnapshots := make(map[int]matchupStatsSnapshot)
+	snapshotForWeek := func(week int) matchupStatsSnapshot {
+		snapshot, ok := weekSnapshots[week]
+		if !ok {
+			snapshot = s.matchupStatsSnapshot(week)
+			weekSnapshots[week] = snapshot
+		}
+		return snapshot
+	}
+	pins := make(map[int]map[string]map[string]string)
+	var results []PlayoffRoundResult
+	if len(active) > 0 {
+		var err error
+		results, err = s.playoffRoundResultsWithLedger(state, truth, at, weekSnapshots, pins)
+		if err != nil {
+			return PlayoffState{}, err
+		}
+	}
+	var bowScores map[int]map[string]float64
+	if includeBow {
+		const bowLabel = "best-of-the-worst"
+		if state.Schedule != nil {
+			if scheduled, ok := scheduleWeekByNumber(*state.Schedule, nextBowWeek); ok && !scheduleWeekIsFinal(scheduled) {
+				return PlayoffState{}, fmt.Errorf("best of the worst is waiting for final week %d schedule results", nextBowWeek)
+			}
+		}
+		snapshot := snapshotForWeek(nextBowWeek)
+		if len(snapshot.games) == 0 {
+			return PlayoffState{}, fmt.Errorf("best of the worst has an unavailable NFL score source for week %d", nextBowWeek)
+		}
+		for _, game := range snapshot.games {
+			if !game.Final || !game.ScoresPresent {
+				return PlayoffState{}, fmt.Errorf("best of the worst is waiting for final NFL scores in week %d", nextBowWeek)
+			}
+		}
+		participants := make([]string, 0, len(truth.BestOfWorst.TeamIDs))
+		seenTeams := make(map[string]bool)
+		for _, teamID := range truth.BestOfWorst.TeamIDs {
+			if teamID != "" && !seenTeams[teamID] {
+				seenTeams[teamID] = true
+				participants = append(participants, teamID)
+			}
+		}
+		for _, standing := range truth.BestOfWorst.Standings {
+			if standing.TeamID != "" && !seenTeams[standing.TeamID] {
+				seenTeams[standing.TeamID] = true
+				participants = append(participants, standing.TeamID)
+			}
+		}
+		if len(participants) == 0 {
+			return PlayoffState{}, fmt.Errorf("best of the worst week %d has no participating teams to score", nextBowWeek)
+		}
+		scores := make(map[string]float64, len(participants))
+		for _, teamID := range participants {
+			ledger := s.teamWeekLedgerFromSnapshot(state, teamID, nextBowWeek, snapshot)
+			if err := validatePlayoffLedger(bowLabel, nextBowWeek, ledger); err != nil {
+				return PlayoffState{}, err
+			}
+			scores[teamID] = bestOfWorstRound2(ledger.Total)
+			s.pinPlayoffStarters(pins, state, teamID, nextBowWeek, at)
+		}
+		bowScores = map[int]map[string]float64{nextBowWeek: scores}
+	}
+	// Every scored week (H2H and/or Best of the Worst) has now been
+	// fail-closed validated and pinned above, before any Store mutation.
+	advanced, err := s.store.AdvancePublishedPlayoffWithLedger(results, bowScores, pins)
 	if err != nil {
 		return PlayoffState{}, err
 	}

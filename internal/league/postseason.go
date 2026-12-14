@@ -87,7 +87,7 @@ type PlayoffCorrection struct {
 // when a final schedule is available in ValidatePlayoffConfig.
 func ValidatePostseasonConfig(cfg PlayoffConfig, leagueTeamCount, divisionCount int) error {
 	if cfg.TeamCount == 0 {
-		if cfg.StartWeek != 0 || cfg.RoundLengthWeeks != 0 || cfg.DivisionWinnersFirst || cfg.Reseed || cfg.Consolation || cfg.ToiletBowl || cfg.Byes != 0 || cfg.Qualification != "" || len(cfg.TiebreakOrder) != 0 {
+		if cfg.StartWeek != 0 || cfg.RoundLengthWeeks != 0 || cfg.DivisionWinnersFirst || cfg.Reseed || cfg.Consolation || cfg.ToiletBowl || cfg.Byes != 0 || cfg.Qualification != "" || len(cfg.TiebreakOrder) != 0 || cfg.BestOfWorst != "" || cfg.BestOfWorstWeeks != 0 || cfg.ThirdPlace {
 			return fmt.Errorf("postseason.teamCount must be set when postseason rules are configured")
 		}
 		return nil
@@ -128,6 +128,40 @@ func ValidatePostseasonConfig(cfg PlayoffConfig, leagueTeamCount, divisionCount 
 	if len(cfg.TiebreakOrder) > 0 {
 		if err := ValidateTiebreakChain(cfg.TiebreakOrder); err != nil {
 			return fmt.Errorf("postseason.tiebreakOrder: %w", err)
+		}
+	}
+	switch cfg.BestOfWorst {
+	case "", "round1-losers", "non-playoff":
+	default:
+		return fmt.Errorf("postseason.bestOfWorst must be one of round1-losers, non-playoff")
+	}
+	if cfg.BestOfWorst == "round1-losers" {
+		if cfg.Consolation {
+			return fmt.Errorf("postseason.bestOfWorst round1-losers cannot be combined with consolation")
+		}
+		if losers := playoffRound1LoserCount(cfg.TeamCount); losers < 2 {
+			return fmt.Errorf("postseason.bestOfWorst round1-losers requires at least 2 round-1 losers (teamCount %d produces %d)", cfg.TeamCount, losers)
+		}
+	}
+	if cfg.BestOfWorst == "non-playoff" {
+		if cfg.ToiletBowl {
+			return fmt.Errorf("postseason.bestOfWorst non-playoff cannot be combined with toiletBowl")
+		}
+		if leagueTeamCount > 0 && leagueTeamCount-cfg.TeamCount < 2 {
+			return fmt.Errorf("postseason.bestOfWorst non-playoff requires at least 2 non-playoff teams (league size %d, teamCount %d)", leagueTeamCount, cfg.TeamCount)
+		}
+	}
+	if cfg.BestOfWorst != "" {
+		weeks := effectiveBestOfWorstWeeks(cfg)
+		if weeks < 1 || weeks > 4 {
+			return fmt.Errorf("postseason.bestOfWorstWeeks must be between 1 and 4")
+		}
+		start := cfg.StartWeek
+		if cfg.BestOfWorst == "round1-losers" {
+			start = roundWeek(cfg, 2)
+		}
+		if end := start + weeks - 1; end > maxNFLWeek {
+			return fmt.Errorf("postseason.bestOfWorst (weeks ending week %d) runs past week %d", end, maxNFLWeek)
 		}
 	}
 	return nil
@@ -313,7 +347,7 @@ func effectivePlayoffStatus(state PlayoffState) string {
 	// A pre-PS-1 state with a non-empty bracket was already the deployed
 	// bracket truth. Keep it readable after migration, while requiring new
 	// mutations to use the explicit preview/published lifecycle.
-	if len(state.Seeds) > 0 || len(state.Matchups) > 0 || state.ChampionTeamID != "" || state.RunnerUpTeamID != "" || state.ConsolationWinnerTeamID != "" || state.ToiletTeamID != "" {
+	if len(state.Seeds) > 0 || len(state.Matchups) > 0 || state.ChampionTeamID != "" || state.RunnerUpTeamID != "" || state.ConsolationWinnerTeamID != "" || state.ToiletTeamID != "" || state.ThirdPlaceTeamID != "" || state.BestOfWorstWinnerTeamID != "" || state.BestOfWorst != nil {
 		return PlayoffStatusPublished
 	}
 	return ""
@@ -597,6 +631,116 @@ func (s *Store) AdvancePublishedPlayoffRound(results []PlayoffRoundResult) (Play
 	return *clonePlayoffState(&next), nil
 }
 
+// AdvancePublishedPlayoffWithLedger is AdvancePublishedPlayoffRound plus
+// finalized weekly scores (for Best of the Worst) and starter pins
+// (week -> team ID -> slot -> player ID). Results, when supplied, must
+// be a complete authoritative final round; a call with only week scores
+// advances the Best of the Worst contest without a matchup round. The
+// season completes (PhaseSeasonComplete) only once PlayoffsComplete
+// reports the whole postseason decided.
+func (s *Store) AdvancePublishedPlayoffWithLedger(results []PlayoffRoundResult, weekScores map[int]map[string]float64, pins map[int]map[string]map[string]string) (PlayoffState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.writeErrorLocked(); err != nil {
+		return PlayoffState{}, err
+	}
+	if s.state.Playoffs == nil || s.state.Playoffs.Status != PlayoffStatusPublished {
+		return PlayoffState{}, fmt.Errorf("published playoff bracket is required before advancement")
+	}
+	if len(results) > 0 {
+		if err := ValidateAuthoritativePlayoffRound(*s.state.Playoffs, results); err != nil {
+			return PlayoffState{}, err
+		}
+	}
+	if len(results) == 0 && len(weekScores) == 0 {
+		return PlayoffState{}, fmt.Errorf("no authoritative playoff results or finalized week scores supplied")
+	}
+	next, err := AdvancePlayoffRoundWithWeekScores(*s.state.Playoffs, results, weekScores)
+	if err != nil {
+		return PlayoffState{}, err
+	}
+	pinsUnchanged := true
+	for week, byTeam := range pins {
+		for teamID, slots := range byTeam {
+			for slot, playerID := range slots {
+				if s.state.Lineups == nil || s.state.Lineups[teamID] == nil || s.state.Lineups[teamID][week] == nil || s.state.Lineups[teamID][week][slot] != playerID {
+					pinsUnchanged = false
+					break
+				}
+			}
+			if !pinsUnchanged {
+				break
+			}
+		}
+		if !pinsUnchanged {
+			break
+		}
+	}
+	bowUnchanged := (next.BestOfWorst == nil && s.state.Playoffs.BestOfWorst == nil) ||
+		(next.BestOfWorst != nil && s.state.Playoffs.BestOfWorst != nil && reflect.DeepEqual(*next.BestOfWorst, *s.state.Playoffs.BestOfWorst))
+	playoffsUnchanged := bowUnchanged &&
+		reflect.DeepEqual(next.Matchups, s.state.Playoffs.Matchups) &&
+		next.ChampionTeamID == s.state.Playoffs.ChampionTeamID &&
+		next.RunnerUpTeamID == s.state.Playoffs.RunnerUpTeamID &&
+		next.ConsolationWinnerTeamID == s.state.Playoffs.ConsolationWinnerTeamID &&
+		next.ToiletTeamID == s.state.Playoffs.ToiletTeamID &&
+		next.ThirdPlaceTeamID == s.state.Playoffs.ThirdPlaceTeamID &&
+		next.BestOfWorstWinnerTeamID == s.state.Playoffs.BestOfWorstWinnerTeamID
+	if playoffsUnchanged && pinsUnchanged && !(PlayoffsComplete(&next) && s.state.Phase != PhaseSeasonComplete) {
+		return *clonePlayoffState(s.state.Playoffs), nil
+	}
+	previous := cloneState(s.state)
+	previousDirty := s.dirty
+	next.Revision = s.state.Playoffs.Revision + 1
+	at := time.Time{}
+	for _, result := range results {
+		if result.ObservedAt.After(at) {
+			at = result.ObservedAt
+		}
+	}
+	audit := playoffAudit("advance", "system", at, next.Revision)
+	audit.Reason = "authoritative final results"
+	next.Audit = append(append([]PlayoffAuditEntry(nil), s.state.Playoffs.Audit...), audit)
+	s.state.Playoffs = &next
+	if len(pins) > 0 {
+		if s.state.Lineups == nil {
+			s.state.Lineups = map[string]map[int]map[string]string{}
+		}
+		for week, byTeam := range pins {
+			for teamID, slots := range byTeam {
+				if len(slots) == 0 {
+					continue
+				}
+				if s.state.Lineups[teamID] == nil {
+					s.state.Lineups[teamID] = map[int]map[string]string{}
+				}
+				if s.state.Lineups[teamID][week] == nil {
+					s.state.Lineups[teamID][week] = map[string]string{}
+				}
+				for slot, playerID := range slots {
+					s.state.Lineups[teamID][week][slot] = playerID
+				}
+			}
+		}
+	}
+	collections := []collectionID{colPlayoffs}
+	if len(pins) > 0 {
+		collections = append(collections, colLineups)
+	}
+	if PlayoffsComplete(&next) && s.state.Phase != PhaseSeasonComplete {
+		s.state.Phase = PhaseSeasonComplete
+		collections = append(collections, colScalars)
+	}
+	if err := s.persistLocked(collections...); err != nil {
+		if persistDispositionOf(err) == persistNotCommitted {
+			s.state = previous
+			s.dirty = previousDirty
+		}
+		return PlayoffState{}, err
+	}
+	return *clonePlayoffState(&next), nil
+}
+
 // CorrectPublishedPlayoff applies only a terminal-matchup correction. Earlier
 // rounds require a new preview because downstream participants would need to
 // be recomputed from the corrected result; refusing that case preserves one
@@ -636,10 +780,20 @@ func (s *Store) CorrectPublishedPlayoff(correction PlayoffCorrection) (PlayoffSt
 	if correction.WinnerTeamID != matchup.HomeTeamID && correction.WinnerTeamID != matchup.AwayTeamID {
 		return PlayoffState{}, fmt.Errorf("playoff correction winner must be a matchup team")
 	}
-	if matchup.Round < bracketTotalRounds(s.state.Playoffs, matchup.Bracket) {
+	if matchup.Bracket == "third-place" {
+		maxThirdRound := 0
+		for _, m := range s.state.Playoffs.Matchups {
+			if m.Bracket == "third-place" && m.Round > maxThirdRound {
+				maxThirdRound = m.Round
+			}
+		}
+		if matchup.Round < maxThirdRound {
+			return PlayoffState{}, fmt.Errorf("earlier-round correction requires a new playoff preview")
+		}
+	} else if matchup.Round < bracketTotalRounds(s.state.Playoffs, matchup.Bracket) {
 		return PlayoffState{}, fmt.Errorf("earlier-round correction requires a new playoff preview")
 	}
-	if matchup.Bracket != "championship" && matchup.Bracket != "consolation" && matchup.Bracket != "toilet" {
+	if matchup.Bracket != "championship" && matchup.Bracket != "consolation" && matchup.Bracket != "toilet" && matchup.Bracket != "third-place" {
 		return PlayoffState{}, fmt.Errorf("playoff correction is not supported for bracket %q", matchup.Bracket)
 	}
 	if correction.ScoresProvided {
@@ -676,6 +830,8 @@ func (s *Store) CorrectPublishedPlayoff(correction PlayoffCorrection) (PlayoffSt
 		candidate.RunnerUpTeamID = loser
 	} else if matchup.Bracket == "consolation" {
 		candidate.ConsolationWinnerTeamID = target.WinnerTeamID
+	} else if matchup.Bracket == "third-place" {
+		candidate.ThirdPlaceTeamID = target.WinnerTeamID
 	} else if matchup.Bracket == "toilet" {
 		loser := target.AwayTeamID
 		if target.WinnerTeamID == target.AwayTeamID {
@@ -705,6 +861,15 @@ func (s *Store) CorrectPublishedPlayoff(correction PlayoffCorrection) (PlayoffSt
 // closed schedule, then stores the commissioner preview. The commissioner
 // console owns the action; every read consumer uses PlayoffTruth.
 func (s *Service) AdminPreviewPlayoffs(r *http.Request, at time.Time) (PlayoffState, error) {
+	return s.AdminPreviewPlayoffsWithOptions(r, at, nil)
+}
+
+// AdminPreviewPlayoffsWithOptions is AdminPreviewPlayoffs with an
+// optional commissioner-supplied playoff config override. When opts is
+// non-nil it is validated and used instead of the league's configured
+// postseason rules, inheriting the configured TiebreakOrder and
+// StartWeek when the override leaves them unset.
+func (s *Service) AdminPreviewPlayoffsWithOptions(r *http.Request, at time.Time, opts *PlayoffConfig) (PlayoffState, error) {
 	if err := s.requireCommissioner(r); err != nil {
 		return PlayoffState{}, err
 	}
@@ -715,14 +880,34 @@ func (s *Service) AdminPreviewPlayoffs(r *http.Request, at time.Time) (PlayoffSt
 	if !scheduleHasAllFinalWeeks(state.Schedule) {
 		return PlayoffState{}, fmt.Errorf("playoff preview requires every regular-season week to be final")
 	}
-	if s.cfg.Postseason.TeamCount < 2 {
-		return PlayoffState{}, fmt.Errorf("postseason rules are not configured")
-	}
 	teamIDs := make([]string, 0, len(s.Teams()))
 	divisions := make(map[string]string, len(s.Teams()))
+	seenDivisions := map[string]bool{}
+	divisionCount := 0
 	for _, team := range s.Teams() {
 		teamIDs = append(teamIDs, team.ID)
 		divisions[team.ID] = team.Division
+		if team.Division != "" && !seenDivisions[team.Division] {
+			seenDivisions[team.Division] = true
+			divisionCount++
+		}
+	}
+	cfg := s.cfg.Postseason
+	if opts != nil {
+		cfg = *opts
+		cfg.TiebreakOrder = append([]string(nil), opts.TiebreakOrder...)
+		if len(cfg.TiebreakOrder) == 0 {
+			cfg.TiebreakOrder = append([]string(nil), s.cfg.Postseason.TiebreakOrder...)
+		}
+		if cfg.StartWeek == 0 {
+			cfg.StartWeek = s.cfg.Postseason.StartWeek
+		}
+		if err := ValidatePostseasonConfig(cfg, len(teamIDs), divisionCount); err != nil {
+			return PlayoffState{}, err
+		}
+	}
+	if cfg.TeamCount < 2 {
+		return PlayoffState{}, fmt.Errorf("postseason rules are not configured")
 	}
 	finalWeek := 0
 	startWeek := 0
@@ -734,10 +919,10 @@ func (s *Service) AdminPreviewPlayoffs(r *http.Request, at time.Time) (PlayoffSt
 			finalWeek = week.Week
 		}
 	}
-	if s.cfg.Postseason.StartWeek <= finalWeek {
+	if cfg.StartWeek <= finalWeek {
 		return PlayoffState{}, fmt.Errorf("playoffs.startWeek must be after the final regular-season week")
 	}
-	order := append([]string(nil), s.cfg.Postseason.TiebreakOrder...)
+	order := append([]string(nil), cfg.TiebreakOrder...)
 	if len(order) == 0 {
 		order = append([]string(nil), DefaultTiebreakChain...)
 	}
@@ -753,7 +938,7 @@ func (s *Service) AdminPreviewPlayoffs(r *http.Request, at time.Time) (PlayoffSt
 	if err != nil {
 		return PlayoffState{}, err
 	}
-	preview, err := BuildPlayoffPreview(standings, divisions, s.cfg.Postseason, provenance)
+	preview, err := BuildPlayoffPreview(standings, divisions, cfg, provenance)
 	if err != nil {
 		return PlayoffState{}, err
 	}

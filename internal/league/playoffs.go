@@ -2,7 +2,9 @@ package league
 
 import (
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -18,6 +20,9 @@ type PlayoffConfig struct {
 	Reseed               bool     `json:"reseed"`
 	Consolation          bool     `json:"consolation"`
 	ToiletBowl           bool     `json:"toiletBowl"`
+	BestOfWorst          string   `json:"bestOfWorst,omitempty"`
+	BestOfWorstWeeks     int      `json:"bestOfWorstWeeks,omitempty"`
+	ThirdPlace           bool     `json:"thirdPlace,omitempty"`
 }
 
 // PlayoffSeed is one team's playoff position (section 3.4).
@@ -47,6 +52,34 @@ type PlayoffMatchup struct {
 	ResultProvenance    *PlayoffResultProvenance `json:"resultProvenance,omitempty"`
 }
 
+// BestOfWorstStanding is one team's cumulative-points line in the Best of
+// the Worst (non-head-to-head) contest: the sum of its weekly scores over
+// WeekScores, ranked against the rest of the field.
+type BestOfWorstStanding struct {
+	TeamID       string             `json:"team_id"`
+	OriginalSeed int                `json:"original_seed"`
+	WeekScores   map[int]float64    `json:"week_scores"`
+	TotalScore   float64            `json:"total_score"`
+	BestWeek     float64            `json:"best_week"`
+	WeeksPlayed  int                `json:"weeks_played"`
+	Rank         int                `json:"rank"`
+}
+
+// BestOfWorstState is the Best of the Worst contest state. Mode is
+// "round1-losers" (championship round-1 losers) or "non-playoff" (teams
+// that missed the championship bracket). Weeks are the NFL weeks whose
+// total points count; a week is recorded in FinalWeeks only once every
+// contestant has a finalized score for it.
+type BestOfWorstState struct {
+	Mode         string                `json:"mode"`
+	Weeks        []int                 `json:"weeks"`
+	FinalWeeks   []int                 `json:"final_weeks"`
+	TeamIDs      []string              `json:"team_ids"`
+	Standings    []BestOfWorstStanding `json:"standings"`
+	Final        bool                  `json:"final"`
+	WinnerTeamID string                `json:"winner_team_id"`
+}
+
 // PlayoffState is the persisted bracket: config, seeds, every matchup
 // across every bracket and round, and the season's sealed outcomes
 // (section 3.4, 3.5).
@@ -58,6 +91,9 @@ type PlayoffState struct {
 	RunnerUpTeamID          string              `json:"runnerUpTeamId"`
 	ConsolationWinnerTeamID string              `json:"consolationWinnerTeamId,omitempty"`
 	ToiletTeamID            string              `json:"toiletTeamId,omitempty"`
+	ThirdPlaceTeamID        string              `json:"third_place_team_id,omitempty"`
+	BestOfWorst             *BestOfWorstState   `json:"best_of_worst,omitempty"`
+	BestOfWorstWinnerTeamID string              `json:"best_of_worst_winner_team_id,omitempty"`
 	Status                  string              `json:"status,omitempty"`
 	PreviewID               string              `json:"previewId,omitempty"`
 	Revision                int                 `json:"revision,omitempty"`
@@ -79,6 +115,26 @@ func clonePlayoffState(state *PlayoffState) *PlayoffState {
 	out.Config.TiebreakOrder = append([]string(nil), state.Config.TiebreakOrder...)
 	out.Provenance = clonePlayoffProvenance(state.Provenance)
 	out.Audit = append([]PlayoffAuditEntry(nil), state.Audit...)
+	if state.BestOfWorst != nil {
+		bow := *state.BestOfWorst
+		bow.Weeks = append([]int(nil), state.BestOfWorst.Weeks...)
+		bow.FinalWeeks = append([]int(nil), state.BestOfWorst.FinalWeeks...)
+		bow.TeamIDs = append([]string(nil), state.BestOfWorst.TeamIDs...)
+		if state.BestOfWorst.Standings != nil {
+			bow.Standings = make([]BestOfWorstStanding, len(state.BestOfWorst.Standings))
+			for i, standing := range state.BestOfWorst.Standings {
+				bow.Standings[i] = standing
+				if standing.WeekScores != nil {
+					scores := make(map[int]float64, len(standing.WeekScores))
+					for week, score := range standing.WeekScores {
+						scores[week] = score
+					}
+					bow.Standings[i].WeekScores = scores
+				}
+			}
+		}
+		out.BestOfWorst = &bow
+	}
 	for i := range out.Matchups {
 		if state.Matchups[i].ResultProvenance != nil {
 			result := *state.Matchups[i].ResultProvenance
@@ -118,7 +174,99 @@ func ValidatePlayoffConfig(cfg PlayoffConfig, leagueTeamCount, divisionCount, se
 	if end > seasonFinalWeek {
 		return fmt.Errorf("the playoff bracket (rounds ending week %d) runs past season.finalWeek (%d)", end, seasonFinalWeek)
 	}
+	switch cfg.BestOfWorst {
+	case "", "round1-losers", "non-playoff":
+	default:
+		return fmt.Errorf("playoffs.bestOfWorst must be one of round1-losers, non-playoff")
+	}
+	if cfg.BestOfWorst == "round1-losers" {
+		if cfg.Consolation {
+			return fmt.Errorf("playoffs.bestOfWorst round1-losers cannot be combined with consolation")
+		}
+		if losers := playoffRound1LoserCount(cfg.TeamCount); losers < 2 {
+			return fmt.Errorf("playoffs.bestOfWorst round1-losers requires at least 2 round-1 losers (teamCount %d produces %d)", cfg.TeamCount, losers)
+		}
+	}
+	if cfg.BestOfWorst == "non-playoff" {
+		if cfg.ToiletBowl {
+			return fmt.Errorf("playoffs.bestOfWorst non-playoff cannot be combined with toiletBowl")
+		}
+		if leagueTeamCount-cfg.TeamCount < 2 {
+			return fmt.Errorf("playoffs.bestOfWorst non-playoff requires at least 2 non-playoff teams (league size %d, teamCount %d)", leagueTeamCount, cfg.TeamCount)
+		}
+	}
+	if cfg.BestOfWorst != "" {
+		weeks := effectiveBestOfWorstWeeks(cfg)
+		if weeks < 1 || weeks > 4 {
+			return fmt.Errorf("playoffs.bestOfWorstWeeks must be between 1 and 4")
+		}
+		start := cfg.StartWeek
+		if cfg.BestOfWorst == "round1-losers" {
+			start = roundWeek(cfg, 2)
+		}
+		if bowEnd := start + weeks - 1; bowEnd > seasonFinalWeek {
+			return fmt.Errorf("playoffs.bestOfWorst (weeks ending week %d) runs past season.finalWeek (%d)", bowEnd, seasonFinalWeek)
+		}
+	}
 	return nil
+}
+
+// effectiveBestOfWorstWeeks resolves the Best of the Worst length:
+// BestOfWorstWeeks defaults to 2 when unset (or non-positive) while a
+// Best of the Worst mode is enabled.
+func effectiveBestOfWorstWeeks(cfg PlayoffConfig) int {
+	if cfg.BestOfWorstWeeks <= 0 {
+		return 2
+	}
+	return cfg.BestOfWorstWeeks
+}
+
+// bestOfWorstWeekList returns n consecutive NFL weeks starting at startWeek.
+func bestOfWorstWeekList(startWeek, n int) []int {
+	if n <= 0 {
+		return nil
+	}
+	weeks := make([]int, 0, n)
+	for i := 0; i < n; i++ {
+		weeks = append(weeks, startWeek+i)
+	}
+	return weeks
+}
+
+// playoffRound1LoserCount counts the championship round-1 matchups that
+// pair two real teams (byes produce no loser).
+func playoffRound1LoserCount(teamCount int) int {
+	if teamCount < 2 {
+		return 0
+	}
+	bracketSize := nextPow2(teamCount)
+	count := 0
+	for k := 1; k <= bracketSize/2; k++ {
+		if bracketSize+1-k <= teamCount {
+			count++
+		}
+	}
+	return count
+}
+
+// newBestOfWorstState builds zeroed Best of the Worst standings for seeds
+// (in the given order), with OriginalSeed taken from each seed.
+func newBestOfWorstState(mode string, weeks []int, seeds []PlayoffSeed) *BestOfWorstState {
+	state := &BestOfWorstState{
+		Mode:      mode,
+		Weeks:     append([]int(nil), weeks...),
+		TeamIDs:   make([]string, 0, len(seeds)),
+		Standings: make([]BestOfWorstStanding, 0, len(seeds)),
+	}
+	for _, seed := range seeds {
+		state.TeamIDs = append(state.TeamIDs, seed.TeamID)
+		state.Standings = append(state.Standings, BestOfWorstStanding{
+			TeamID:       seed.TeamID,
+			OriginalSeed: seed.Seed,
+			WeekScores:   map[int]float64{},
+		})
+	}
+	return state
 }
 
 // nextPow2 returns the smallest power of two >= n (n >= 1).
@@ -298,6 +446,24 @@ func GeneratePlayoffState(standings []Standing, divisions map[string]string, cfg
 			state.Matchups = append(state.Matchups, toiletRound1...)
 		}
 	}
+
+	if cfg.BestOfWorst == "non-playoff" {
+		ordered := append([]Standing(nil), standings...)
+		sort.SliceStable(ordered, func(i, j int) bool {
+			if ordered[i].Rank != ordered[j].Rank {
+				return ordered[i].Rank < ordered[j].Rank
+			}
+			return ordered[i].TeamID < ordered[j].TeamID
+		})
+		if len(ordered) > cfg.TeamCount {
+			seeds := make([]PlayoffSeed, 0, len(ordered)-cfg.TeamCount)
+			for i, standing := range ordered[cfg.TeamCount:] {
+				seeds = append(seeds, PlayoffSeed{Seed: cfg.TeamCount + 1 + i, TeamID: standing.TeamID, Source: "field"})
+			}
+			weeks := bestOfWorstWeekList(cfg.StartWeek, effectiveBestOfWorstWeeks(cfg))
+			state.BestOfWorst = newBestOfWorstState(cfg.BestOfWorst, weeks, seeds)
+		}
+	}
 	return state, nil
 }
 
@@ -328,6 +494,18 @@ type PlayoffRoundResult struct {
 // function; the caller persists the result. Re-applying results for
 // matchups that are already final is a no-op (idempotent replay).
 func AdvancePlayoffRound(state PlayoffState, results []PlayoffRoundResult) (PlayoffState, error) {
+	return AdvancePlayoffRoundWithWeekScores(state, results, nil)
+}
+
+// AdvancePlayoffRoundWithWeekScores is AdvancePlayoffRound plus the
+// Best of the Worst and third-place extensions: it spawns the
+// round1-losers Best of the Worst contest when championship round 1
+// completes, spawns the third-place matchup when the championship
+// semifinal round completes (when enabled), and records any finalized
+// Best of the Worst week scores supplied in weekScores (NFL week -> team
+// ID -> weekly total points). A week is recorded only once every contest
+// team has a score for it.
+func AdvancePlayoffRoundWithWeekScores(state PlayoffState, results []PlayoffRoundResult, weekScores map[int]map[string]float64) (PlayoffState, error) {
 	out := *clonePlayoffState(&state)
 	byID := make(map[string]int, len(out.Matchups))
 	for i, m := range out.Matchups {
@@ -355,7 +533,162 @@ func AdvancePlayoffRound(state PlayoffState, results []PlayoffRoundResult) (Play
 	for _, bracket := range presentBrackets(out.Matchups) {
 		advanceBracket(&out, bracket)
 	}
+	recordBestOfWorstWeekScores(&out, weekScores)
 	return out, nil
+}
+
+// recordBestOfWorstWeekScores records every Best of the Worst week in
+// weekScores that is now finalized: all contest teams have a score for
+// the week and the week is not already in FinalWeeks. Scores are rounded
+// to 2 decimals, standings are recomputed and re-ranked after each week,
+// and the contest finalizes (with a winner) once every week is recorded.
+func recordBestOfWorstWeekScores(state *PlayoffState, weekScores map[int]map[string]float64) {
+	if state == nil || state.BestOfWorst == nil || len(weekScores) == 0 {
+		return
+	}
+	bow := state.BestOfWorst
+	finalWeeks := make(map[int]bool, len(bow.FinalWeeks))
+	for _, week := range bow.FinalWeeks {
+		finalWeeks[week] = true
+	}
+	for _, week := range bow.Weeks {
+		if finalWeeks[week] {
+			continue
+		}
+		scores, ok := weekScores[week]
+		if !ok || len(scores) == 0 || len(bow.TeamIDs) == 0 {
+			continue
+		}
+		complete := true
+		for _, teamID := range bow.TeamIDs {
+			if _, ok := scores[teamID]; !ok {
+				complete = false
+				break
+			}
+		}
+		if !complete {
+			continue
+		}
+		for i := range bow.Standings {
+			score, ok := scores[bow.Standings[i].TeamID]
+			if !ok {
+				continue
+			}
+			if bow.Standings[i].WeekScores == nil {
+				bow.Standings[i].WeekScores = map[int]float64{}
+			}
+			bow.Standings[i].WeekScores[week] = math.Round(score*100) / 100
+		}
+		bow.FinalWeeks = append(bow.FinalWeeks, week)
+		sort.Ints(bow.FinalWeeks)
+		finalWeeks[week] = true
+		for i := range bow.Standings {
+			total := 0.0
+			bestWeek := 0.0
+			played := 0
+			for _, w := range bow.Weeks {
+				score, ok := bow.Standings[i].WeekScores[w]
+				if !ok {
+					continue
+				}
+				total += score
+				if played == 0 || score > bestWeek {
+					bestWeek = score
+				}
+				played++
+			}
+			bow.Standings[i].TotalScore = math.Round(total*100) / 100
+			bow.Standings[i].BestWeek = bestWeek
+			bow.Standings[i].WeeksPlayed = played
+		}
+		sort.SliceStable(bow.Standings, func(i, j int) bool {
+			if bow.Standings[i].TotalScore != bow.Standings[j].TotalScore {
+				return bow.Standings[i].TotalScore > bow.Standings[j].TotalScore
+			}
+			if bow.Standings[i].BestWeek != bow.Standings[j].BestWeek {
+				return bow.Standings[i].BestWeek > bow.Standings[j].BestWeek
+			}
+			if bow.Standings[i].OriginalSeed != bow.Standings[j].OriginalSeed {
+				return bow.Standings[i].OriginalSeed < bow.Standings[j].OriginalSeed
+			}
+			return bow.Standings[i].TeamID < bow.Standings[j].TeamID
+		})
+		for i := range bow.Standings {
+			bow.Standings[i].Rank = i + 1
+		}
+		if len(bow.Weeks) > 0 && len(bow.FinalWeeks) == len(bow.Weeks) && len(bow.Standings) > 0 {
+			bow.Final = true
+			bow.WinnerTeamID = bow.Standings[0].TeamID
+			state.BestOfWorstWinnerTeamID = bow.Standings[0].TeamID
+		}
+	}
+}
+
+// PlayoffsComplete reports whether the postseason is fully decided: a
+// champion is recorded, every matchup in every bracket is final (a
+// spawned third-place, consolation, or toilet bracket must also have
+// produced its winner; brackets that the config and completed rounds
+// call for are likewise waited on), and any Best of the Worst contest is
+// final.
+func PlayoffsComplete(state *PlayoffState) bool {
+	if state == nil || state.ChampionTeamID == "" {
+		return false
+	}
+	for _, m := range state.Matchups {
+		if !m.Final {
+			return false
+		}
+	}
+	if state.BestOfWorst != nil && !state.BestOfWorst.Final {
+		return false
+	}
+	thirdPresent, consolationPresent, toiletPresent := false, false, false
+	for _, m := range state.Matchups {
+		switch m.Bracket {
+		case "third-place":
+			thirdPresent = true
+		case "consolation":
+			consolationPresent = true
+		case "toilet":
+			toiletPresent = true
+		}
+	}
+	if state.Config.ThirdPlace && state.ThirdPlaceTeamID == "" {
+		if thirdPresent {
+			return false
+		}
+		semiRound := bracketTotalRounds(state, "championship") - 1
+		if semiRound <= 0 {
+			maxRound := 0
+			for _, m := range state.Matchups {
+				if m.Bracket == "championship" && m.Round > maxRound {
+					maxRound = m.Round
+				}
+			}
+			if maxRound >= 2 {
+				semiRound = maxRound - 1
+			}
+		}
+		if semiRound > 0 {
+			semi := matchupsForRound(state.Matchups, "championship", semiRound)
+			if len(semi) == 2 && allFinal(semi) && len(round1Losers(semi)) == 2 {
+				return false
+			}
+		}
+	}
+	if state.Config.Consolation && state.ConsolationWinnerTeamID == "" {
+		if consolationPresent {
+			return false
+		}
+		round1 := matchupsForRound(state.Matchups, "championship", 1)
+		if len(round1) > 0 && allFinal(round1) && len(round1Losers(round1)) >= 2 {
+			return false
+		}
+	}
+	if state.Config.ToiletBowl && state.ToiletTeamID == "" && toiletPresent {
+		return false
+	}
+	return true
 }
 
 // resolvePlayoffWinner applies section 3.4's tie chain: higher round
@@ -454,6 +787,45 @@ func advanceBracket(state *PlayoffState, bracket string) {
 			}
 		}
 	}
+	if bracket == "championship" && maxRound == 1 && state.Config.BestOfWorst == "round1-losers" && state.BestOfWorst == nil {
+		losers := round1Losers(current)
+		if len(losers) >= 2 {
+			ordered := append([]PlayoffSeed(nil), losers...)
+			sort.SliceStable(ordered, func(i, j int) bool {
+				if ordered[i].Seed != ordered[j].Seed {
+					return ordered[i].Seed < ordered[j].Seed
+				}
+				return ordered[i].TeamID < ordered[j].TeamID
+			})
+			weeks := bestOfWorstWeekList(roundWeek(state.Config, 2), effectiveBestOfWorstWeeks(state.Config))
+			state.BestOfWorst = newBestOfWorstState(state.Config.BestOfWorst, weeks, ordered)
+		}
+	}
+	if bracket == "championship" && state.Config.ThirdPlace && totalRounds >= 2 && maxRound == totalRounds-1 && len(current) == 2 {
+		finalRound := totalRounds
+		if len(matchupsForRound(state.Matchups, "third-place", finalRound)) == 0 {
+			losers := round1Losers(current)
+			if len(losers) == 2 {
+				sort.SliceStable(losers, func(i, j int) bool {
+					if losers[i].Seed != losers[j].Seed {
+						return losers[i].Seed < losers[j].Seed
+					}
+					return losers[i].TeamID < losers[j].TeamID
+				})
+				home, away := losers[0], losers[1]
+				state.Matchups = append(state.Matchups, PlayoffMatchup{
+					ID:         "third-place-r" + strconv.Itoa(finalRound) + "-s" + strconv.Itoa(home.Seed) + "-s" + strconv.Itoa(away.Seed),
+					Bracket:    "third-place",
+					Round:      finalRound,
+					Week:       roundWeek(state.Config, finalRound),
+					HomeSeed:   home.Seed,
+					AwaySeed:   away.Seed,
+					HomeTeamID: home.TeamID,
+					AwayTeamID: away.TeamID,
+				})
+			}
+		}
+	}
 }
 
 // bracketTotalRounds resolves how many rounds bracket needs to reach a
@@ -462,6 +834,19 @@ func advanceBracket(state *PlayoffState, bracket string) {
 // themselves off their own round-1 matchup count, since neither has a
 // dedicated config field.
 func bracketTotalRounds(state *PlayoffState, bracket string) int {
+	if bracket == "third-place" {
+		// The third-place matchup is played in the championship final
+		// round, so its bracket is decided by that round: the largest
+		// of the championship bracket's configured round count, its
+		// highest round present, and any third-place round present.
+		best := bracketTotalRounds(state, "championship")
+		for _, m := range state.Matchups {
+			if (m.Bracket == "championship" || m.Bracket == "third-place") && m.Round > best {
+				best = m.Round
+			}
+		}
+		return best
+	}
 	if bracket == "championship" {
 		return log2(nextPow2(state.Config.TeamCount))
 	}
@@ -490,6 +875,8 @@ func finalizeBracket(state *PlayoffState, bracket string, finalRound []PlayoffMa
 		state.RunnerUpTeamID = loser
 	case "consolation":
 		state.ConsolationWinnerTeamID = m.WinnerTeamID
+	case "third-place":
+		state.ThirdPlaceTeamID = m.WinnerTeamID
 	case "toilet":
 		// "Losers advance": the team that lost every round is the one
 		// that lost this final matchup too, not the one that won it.

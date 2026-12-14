@@ -518,6 +518,50 @@ func TestScoreboardTTLAppliesOnlyToTheRegularSeasonQuery(t *testing.T) {
 	}
 }
 
+// TestScoreboardTTLAppliesToRegularAndPostseasonQueries proves the
+// postseason scoreboard query joins the regular-season one on
+// scoreboardTTL: ttlForEntry assigns scoreboardTTL to both
+// seasonType=reg and seasonType=post, while seasonType=pre keeps the
+// 24h schedule-cadence TTL — end to end through ServeHTTP's cache path
+// for the post query, not just ttlForEntry in isolation.
+func TestScoreboardTTLAppliesToRegularAndPostseasonQueries(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		want  time.Duration
+	}{
+		{"week=18&seasonType=reg&season=2026", scoreboardTTL},
+		{"week=18&seasonType=post&season=2026", scoreboardTTL},
+		{"week=18&seasonType=pre&season=2026", 24 * time.Hour},
+	} {
+		key := "/getNFLGamesForWeek?" + tc.query
+		if got := ttlForEntry(key, http.StatusOK, []byte(`{}`)); got != tc.want {
+			t.Errorf("ttlForEntry(%q) = %v, want %v", key, got, tc.want)
+		}
+		if got := isRegularSeasonScoreboardQuery(tc.query); got != (tc.want == scoreboardTTL) {
+			t.Errorf("isRegularSeasonScoreboardQuery(%q) = %v, want %v", tc.query, got, tc.want == scoreboardTTL)
+		}
+	}
+
+	upstream := newStubUpstream(`{"statusCode":200,"body":[]}`)
+	server := upstream.server()
+	defer server.Close()
+	relay, clock := relayForTest(t, server, t.TempDir(), "test-key")
+
+	doGet(t, relay, "/getNFLGamesForWeek?week=18&seasonType=post&season=2026")
+	clock.advance(scoreboardTTL + time.Second)
+	doGet(t, relay, "/getNFLGamesForWeek?week=18&seasonType=post&season=2026")
+	if got := upstream.count(); got != 2 {
+		t.Fatalf("postseason scoreboard query upstream hits = %d, want 2 (expired past scoreboardTTL)", got)
+	}
+
+	doGet(t, relay, "/getNFLGamesForWeek?week=18&seasonType=pre&season=2026")
+	clock.advance(scoreboardTTL + time.Second) // well past scoreboardTTL, nowhere near 24h
+	doGet(t, relay, "/getNFLGamesForWeek?week=18&seasonType=pre&season=2026")
+	if got := upstream.count(); got != 3 {
+		t.Fatalf("preseason schedule query upstream hits = %d, want 3 (still cached, 24h TTL)", got)
+	}
+}
+
 // TestDailyBudgetReturns429AndServesCacheWhenPresent covers
 // STATRELAY_DAILY_BUDGET: an unlimited relay (dailyBudget == 0) never
 // sends the budget header; a limited relay counts fetches, returns 429

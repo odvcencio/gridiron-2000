@@ -339,11 +339,109 @@ func teamWeekOptions(rawWeek string, schedule *SeasonSchedule, games []GameInfo,
 	return selection
 }
 
+// teamWeekOptionsForState is teamWeekOptions' state-aware counterpart: it
+// resolves the current week through currentFantasyWeek (so a published
+// postseason advances the current week past the regular season) and keeps
+// published playoff weeks in the selector even when the regular-season
+// schedule's filterPublishedWeeks intersection would otherwise drop them.
+// A published playoff week before the current week, or whose matchups are
+// all final, is a played (read-only) week; the remaining published playoff
+// weeks are offered. Notice wording mirrors teamWeekOptions exactly.
+func teamWeekOptionsForState(rawWeek string, state PersistedState, games []GameInfo, now time.Time) lineupWeekSelection {
+	calendarWeek := lineupCurrentWeekAt(games, now)
+	current := calendarWeek
+	if state.Schedule != nil {
+		if sw := currentScheduleWeek(*state.Schedule); sw > 0 {
+			current = sw
+		}
+	}
+	current = currentFantasyWeek(state, now, current)
+	offered := filterPublishedWeeks(sortedFutureLineupWeeks(games, current), state.Schedule)
+	played := filterPublishedWeeks(sortedPlayedLineupWeeks(games, current), state.Schedule)
+	playoffFinal := func(week int) bool {
+		if state.Playoffs == nil || effectivePlayoffStatus(*state.Playoffs) != PlayoffStatusPublished {
+			return false
+		}
+		pw := playoffWeekSchedule(state.Playoffs, week)
+		if pw == nil || len(pw.Matchups) == 0 {
+			return false
+		}
+		for _, m := range pw.Matchups {
+			if !m.Final {
+				return false
+			}
+		}
+		return true
+	}
+	removeWeek := func(weeks []int, week int) []int {
+		out := make([]int, 0, len(weeks))
+		for _, w := range weeks {
+			if w != week {
+				out = append(out, w)
+			}
+		}
+		return out
+	}
+	if state.Playoffs != nil && effectivePlayoffStatus(*state.Playoffs) == PlayoffStatusPublished {
+		for _, pwWeek := range playoffWeeksForState(state.Playoffs) {
+			if pwWeek < current || playoffFinal(pwWeek) {
+				offered = removeWeek(offered, pwWeek)
+				if !containsInt(played, pwWeek) {
+					played = append(played, pwWeek)
+				}
+			} else {
+				played = removeWeek(played, pwWeek)
+				if !containsInt(offered, pwWeek) {
+					offered = append(offered, pwWeek)
+				}
+			}
+		}
+	}
+	sort.Ints(offered)
+	sort.Ints(played)
+	if len(offered) == 0 {
+		offered = []int{current}
+	}
+	all := make([]int, 0, len(played)+len(offered))
+	all = append(all, played...)
+	all = append(all, offered...)
+	sort.Ints(all)
+	weeks := make([]int, 0, len(all))
+	for _, w := range all {
+		if len(weeks) == 0 || weeks[len(weeks)-1] != w {
+			weeks = append(weeks, w)
+		}
+	}
+	selection := lineupWeekSelection{Week: current, CurrentWeek: current, Weeks: weeks, ReadOnly: current < calendarWeek || weekIsFinalInSchedule(state.Schedule, current) || playoffFinal(current)}
+	rawWeek = strings.TrimSpace(rawWeek)
+	if rawWeek == "" {
+		return selection
+	}
+	parsed, err := strconv.Atoi(rawWeek)
+	if err != nil {
+		selection.Notice = fmt.Sprintf("Week %q is not on the published schedule. Showing Week %d.", rawWeek, current)
+		return selection
+	}
+	if containsInt(played, parsed) {
+		selection.Week = parsed
+		selection.ReadOnly = true
+		selection.Notice = fmt.Sprintf("Week %d is closed. Showing the lineup you set that week.", parsed)
+		return selection
+	}
+	if !containsInt(offered, parsed) {
+		selection.Notice = fmt.Sprintf("Week %d is not on the published schedule. Showing Week %d.", parsed, current)
+		return selection
+	}
+	selection.Week = parsed
+	selection.ReadOnly = parsed < calendarWeek || weekIsFinalInSchedule(state.Schedule, parsed) || playoffFinal(parsed)
+	return selection
+}
+
 func (s *Service) NormalizeLineupWeek(raw string) int {
 	games, now := s.schedule(), s.clock()
 	selection := normalizeLineupWeek(raw, games, now)
 	if strings.TrimSpace(raw) == "" || selection.Notice != "" {
-		return teamWeekOptions("", s.store.Snapshot().Schedule, games, now).CurrentWeek
+		return teamWeekOptionsForState("", s.store.Snapshot(), games, now).CurrentWeek
 	}
 	return selection.Week
 }
@@ -353,7 +451,7 @@ func (s *Service) lineupWeekForAction(week int, games []GameInfo, now time.Time)
 	if week <= 0 || week < current {
 		return fmt.Errorf("%s", lineupWeekClosedMessage(week))
 	}
-	if len(games) > 0 && !containsInt(pickemWeeks(games), week) {
+	if len(games) > 0 && !containsInt(pickemWeeks(games), week) && !containsInt(playoffWeeksForState(s.store.Snapshot().Playoffs), week) {
 		return fmt.Errorf("week %d is not on the published schedule", week)
 	}
 	return nil

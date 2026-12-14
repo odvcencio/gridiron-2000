@@ -249,6 +249,7 @@ func NewStoreWithIdentity(filePath string, resolver identity.Resolver) *Store {
 			PickemEnteredAt:         map[string]time.Time{},
 			PickemMarkets:           map[string]PickemMarket{},
 			BlitzEntries:            map[string]map[string]BlitzEntry{},
+			PlayoffDFSEntries:       map[string]map[string]PlayoffDFSEntry{},
 			Autopick:                map[string]bool{},
 			SentLog:                 map[string]time.Time{},
 			NotifyPrefs:             map[string]map[string]bool{},
@@ -1931,6 +1932,7 @@ func (s *Store) ResetLeague() error {
 	s.state.PickemEnteredAt = map[string]time.Time{}
 	s.state.PickemMarkets = map[string]PickemMarket{}
 	s.state.BlitzEntries = map[string]map[string]BlitzEntry{}
+	s.state.PlayoffDFSEntries = map[string]map[string]PlayoffDFSEntry{}
 	s.state.DraftOrder = []string{}
 	s.state.RosterOverride = nil
 	s.state.TrimmedTeamIDs = []string{}
@@ -2722,6 +2724,58 @@ func (s *Store) BlitzSetEntry(owner, slate string, players []string, now time.Ti
 		UpdatedAt: now.UTC(),
 	}
 	return s.persistLocked(colBlitzEntries)
+}
+
+// PlayoffDFSSetEntry applies mutate to a deep copy of the owner's current
+// Playoff DFS slots for slate, strips any empty slot keys mutate left
+// behind, and persists the result through colScalars (the kv-backed
+// PlayoffDFSEntries set, sqlstore.go) — no SQL migration. mutate runs
+// under the store lock on the copy only, so a mutate error leaves the
+// stored entry untouched. Canonicalization and validation mirror
+// BlitzSetEntry; the previous-state rollback on a not-committed persist
+// mirrors SetPickem.
+func (s *Store) PlayoffDFSSetEntry(slate, email string, now time.Time, mutate func(slots map[string]string) error) error {
+	email = s.canonicalEmail(email)
+	if slate == "" || email == "" {
+		return fmt.Errorf("playoff dfs slate and email are required")
+	}
+	if mutate == nil {
+		return fmt.Errorf("playoff dfs mutate is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.writeErrorLocked(); err != nil {
+		return err
+	}
+	copySlots := make(map[string]string, len(s.state.PlayoffDFSEntries[slate][email].Slots))
+	for slot, playerID := range s.state.PlayoffDFSEntries[slate][email].Slots {
+		copySlots[slot] = playerID
+	}
+	if err := mutate(copySlots); err != nil {
+		return err
+	}
+	delete(copySlots, "")
+	previous := cloneState(s.state)
+	previousDirty := s.dirty
+	if s.state.PlayoffDFSEntries == nil {
+		s.state.PlayoffDFSEntries = map[string]map[string]PlayoffDFSEntry{}
+	}
+	if s.state.PlayoffDFSEntries[slate] == nil {
+		s.state.PlayoffDFSEntries[slate] = map[string]PlayoffDFSEntry{}
+	}
+	s.state.PlayoffDFSEntries[slate][email] = PlayoffDFSEntry{
+		Email:     email,
+		Slots:     copySlots,
+		UpdatedAt: now.UTC(),
+	}
+	if err := s.persistLocked(colScalars); err != nil {
+		if persistDispositionOf(err) == persistNotCommitted {
+			s.state = previous
+			s.dirty = previousDirty
+		}
+		return err
+	}
+	return nil
 }
 
 // FirstSend records key with now (converted to UTC) and returns true when
@@ -4932,6 +4986,7 @@ func cloneState(in PersistedState) PersistedState {
 		PickemEnteredAt:         make(map[string]time.Time, len(in.PickemEnteredAt)),
 		PickemMarkets:           make(map[string]PickemMarket, len(in.PickemMarkets)),
 		BlitzEntries:            make(map[string]map[string]BlitzEntry, len(in.BlitzEntries)),
+		PlayoffDFSEntries:       make(map[string]map[string]PlayoffDFSEntry, len(in.PlayoffDFSEntries)),
 		ClockDeadline:           in.ClockDeadline,
 		ClockPaused:             in.ClockPaused,
 		ClockRemainingSec:       in.ClockRemainingSec,
@@ -5009,6 +5064,21 @@ func cloneState(in PersistedState) PersistedState {
 			}
 		}
 		out.BlitzEntries[owner] = inner
+	}
+	for slate, byOwner := range in.PlayoffDFSEntries {
+		inner := make(map[string]PlayoffDFSEntry, len(byOwner))
+		for owner, entry := range byOwner {
+			slots := make(map[string]string, len(entry.Slots))
+			for slot, playerID := range entry.Slots {
+				slots[slot] = playerID
+			}
+			inner[owner] = PlayoffDFSEntry{
+				Email:     entry.Email,
+				Slots:     slots,
+				UpdatedAt: entry.UpdatedAt,
+			}
+		}
+		out.PlayoffDFSEntries[slate] = inner
 	}
 	for key, value := range in.Autopick {
 		out.Autopick[key] = value

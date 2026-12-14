@@ -593,7 +593,31 @@ func init() {
 				return nil
 			},
 			"playoff-preview": func(ctx *action.Context) error {
-				preview, err := league.Default().AdminPreviewPlayoffs(ctx.Request, league.Default().Now())
+				bestOfWorst := strings.TrimSpace(ctx.FormData["best_of_worst"])
+				bowWeeksRaw := strings.TrimSpace(ctx.FormData["best_of_worst_weeks"])
+				thirdPlaceRaw := strings.TrimSpace(ctx.FormData["third_place"])
+				var preview league.PlayoffState
+				var err error
+				if bestOfWorst != "" || bowWeeksRaw != "" || thirdPlaceRaw != "" {
+					opts := league.Default().Config().Postseason
+					if bestOfWorst != "" {
+						opts.BestOfWorst = bestOfWorst
+					}
+					if bowWeeksRaw != "" {
+						parsedWeeks, convErr := strconv.Atoi(bowWeeksRaw)
+						if convErr != nil || parsedWeeks <= 0 {
+							message := "best of the worst weeks must be a positive integer"
+							return action.Validation(message, map[string]string{"admin": message}, ctx.FormData)
+						}
+						opts.BestOfWorstWeeks = parsedWeeks
+					}
+					if thirdPlaceRaw != "" {
+						opts.ThirdPlace = thirdPlaceRaw == "true" || thirdPlaceRaw == "1" || thirdPlaceRaw == "on"
+					}
+					preview, err = league.Default().AdminPreviewPlayoffsWithOptions(ctx.Request, league.Default().Now(), &opts)
+				} else {
+					preview, err = league.Default().AdminPreviewPlayoffs(ctx.Request, league.Default().Now())
+				}
 				if err != nil {
 					return actionui.Validation(ctx, "admin", "admin", adminPlainLanguageError(err))
 				}

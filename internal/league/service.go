@@ -169,6 +169,7 @@ type Service struct {
 	// disabled — no TANK01_API_KEY, or the contest has sunset — and
 	// BlitzData renders its honest feed-offline state.
 	blitzFn BlitzSource
+	playoffDFSFn PlayoffDFSSource
 	// liveVersionFn and liveStatusFn are the live-scoring poller's two
 	// seams (live_status.go): liveVersionFn is the cheap int64 accessor
 	// StateFingerprint and the live feed cache call on every request;
@@ -1231,6 +1232,7 @@ func (s *Service) stateFingerprint(poolVersion int64, includeLive bool) string {
 	}
 	s.poolMu.Lock()
 	blitzSource := s.blitzFn
+	dfsSource := s.playoffDFSFn
 	liveVersionSource := s.liveVersionFn
 	s.poolMu.Unlock()
 	var blitzGames []BlitzGame
@@ -1238,6 +1240,13 @@ func (s *Service) stateFingerprint(poolVersion int64, includeLive bool) string {
 		snapshot := blitzSource()
 		blitzGames = snapshot.Games
 		suffix.WriteString("|blitz:")
+		suffix.WriteString(strconv.FormatInt(snapshot.Version, 10))
+	}
+	var dfsGames []PlayoffDFSGame
+	if dfsSource != nil {
+		snapshot := dfsSource()
+		dfsGames = snapshot.Games
+		suffix.WriteString("|dfs:")
 		suffix.WriteString(strconv.FormatInt(snapshot.Version, 10))
 	}
 	if includeLive && liveVersionSource != nil {
@@ -1275,6 +1284,16 @@ func (s *Service) stateFingerprint(poolVersion int64, includeLive bool) string {
 	if len(blitzGames) > 0 {
 		suffix.WriteString("|blitz:")
 		suffix.WriteString(blitzLockDigest(blitzGames, now))
+	}
+	if len(dfsGames) > 0 {
+		suffix.WriteString("|dfs-locks:")
+		lockedCount := 0
+		for _, g := range dfsGames {
+			if playoffDFSGameLocked(g, now) {
+				lockedCount++
+			}
+		}
+		suffix.WriteString(strconv.Itoa(lockedCount))
 	}
 	suffix.WriteString("|avatars:")
 	suffix.WriteString(avatars)
@@ -2435,6 +2454,7 @@ func (s *Service) DashboardData(ctx context.Context, r *http.Request) map[string
 		"practice":              PracticeInactiveMap(s.practiceAvailabilityForState(r, state)),
 		"public_entry":          s.publicEntryDataForViewerState(r, viewer, state),
 		"playoff_truth":         s.playoffTruthMap(state, now, s.IsCommissioner(r)),
+		"playoff_dfs_summary":   s.PlayoffDFSActiveSummary(r, state),
 		"has_seat":              hasSeat,
 		"draft":                 s.draftSummary(now),
 		"live":                  s.liveMap(live),
@@ -2530,18 +2550,22 @@ func (s *Service) MatchupsData(ctx context.Context, r *http.Request) map[string]
 	currentWeek := live.Week
 	selectedWeek := live.Week
 	weekNotice := ""
-	hasSchedule := state.Schedule != nil && len(state.Schedule.Weeks) > 0
+	hasRegularSchedule := state.Schedule != nil && len(state.Schedule.Weeks) > 0
+	weeks := allFantasyWeeks(state)
+	hasWeeks := len(weeks) > 0
 	weekOptions := []map[string]any{}
 	previousWeekHref := ""
 	nextWeekHref := ""
 	currentWeekHref := ""
 	hasPreviousWeek := false
 	hasNextWeek := false
-	if hasSchedule {
-		schedule := *state.Schedule
-		currentWeek = currentScheduleWeek(schedule)
+	if hasWeeks {
+		fallbackCurrent := weeks[0]
+		if hasRegularSchedule {
+			fallbackCurrent = currentScheduleWeek(*state.Schedule)
+		}
+		currentWeek = currentFantasyWeek(state, s.clock(), fallbackCurrent)
 		selectedWeek = currentWeek
-		weeks := seasonScheduleWeeks(schedule)
 		rawWeek := strings.TrimSpace(r.URL.Query().Get("week"))
 		if rawWeek != "" {
 			parsed, err := strconv.Atoi(rawWeek)
@@ -2554,10 +2578,25 @@ func (s *Service) MatchupsData(ctx context.Context, r *http.Request) map[string]
 				selectedWeek = parsed
 			}
 		}
+		playoffPublished := state.Playoffs != nil && effectivePlayoffStatus(*state.Playoffs) == PlayoffStatusPublished
+		playoffWeekSet := map[int]bool{}
+		if playoffPublished {
+			for _, w := range playoffWeeksForState(state.Playoffs) {
+				playoffWeekSet[w] = true
+			}
+		}
 		for _, week := range weeks {
+			label := fmt.Sprintf("WEEK %d", week)
+			if playoffWeekSet[week] {
+				if state.Playoffs.BestOfWorst != nil && containsInt(state.Playoffs.BestOfWorst.Weeks, week) {
+					label = fmt.Sprintf("WEEK %d · PLAYOFFS + BOW", week)
+				} else {
+					label = fmt.Sprintf("WEEK %d · PLAYOFFS", week)
+				}
+			}
 			weekOptions = append(weekOptions, map[string]any{
 				"value":    strconv.Itoa(week),
-				"label":    fmt.Sprintf("WEEK %d", week),
+				"label":    label,
 				"selected": week == selectedWeek,
 			})
 		}
@@ -2581,7 +2620,7 @@ func (s *Service) MatchupsData(ctx context.Context, r *http.Request) map[string]
 		// Keep the current request on the live feed. A selected historical or
 		// future week gets an explicit persisted-schedule snapshot instead,
 		// so the current-week poll can never replace the requested view.
-		if selectedWeek != currentWeek || live.Week != currentWeek {
+		if selectedWeek != currentWeek || live.Week != selectedWeek {
 			if selected, err := (scheduleProvider{svc: s}).SnapshotWeek(ctx, s.clock(), selectedWeek); err == nil {
 				live = selected
 			}
@@ -2601,7 +2640,7 @@ func (s *Service) MatchupsData(ctx context.Context, r *http.Request) map[string]
 	// its results are posted; the ring settles each matchup independently.
 	livePoll := isCurrentWeek && live.State != MatchupStateFinal && live.State != MatchupStatePreseason
 	liveSrc := "/api/live/week"
-	if hasSchedule {
+	if hasWeeks {
 		liveSrc = fmt.Sprintf("/api/live/week?week=%d", selectedWeek)
 	}
 	matchups := s.matchupMaps(state, live.Matchups)
@@ -2644,25 +2683,32 @@ func (s *Service) MatchupsData(ctx context.Context, r *http.Request) map[string]
 	myMatchup, otherMatchups := s.featuredMatchupViews(state, live, matchups, teamID, focusID, selectedWeek, lockWeek, projectionByID, projectionAvailable)
 	liveView := s.liveMapForWeek(live, isCurrentWeek, currentWeek)
 	liveView["projection_note"] = projectionNote
+	hasBoWWeek := state.Playoffs != nil && effectivePlayoffStatus(*state.Playoffs) == PlayoffStatusPublished && state.Playoffs.BestOfWorst != nil && containsInt(state.Playoffs.BestOfWorst.Weeks, selectedWeek)
+	var bowWeekView map[string]any
+	if hasBoWWeek {
+		bowWeekView = bestOfWorstLiveView(s, state, *state.Playoffs, s.clock())
+	}
 	return map[string]any{
-		"viewer":             viewer,
-		"live":               liveView,
-		"playoff_truth":      s.playoffTruthMap(state, s.clock(), s.IsCommissioner(r)),
-		"matchups":           matchups,
-		"matchups_empty":     len(matchups) == 0,
-		"my_matchup":         myMatchup,
-		"other_matchups":     otherMatchups,
-		"other_count_label":  otherMatchupsCountLabel(len(otherMatchups)),
-		"focus_active":       focusActive,
-		"focus_clear_href":   matchupWeekHref(selectedWeek),
-		"focus_clear_label":  focusClearLabel,
-		"status_line":        s.matchupStatusLine(live),
-		"leaders":            s.leaderMaps(),
-		"league":             s.leagueMapForSnapshot(r, state),
-		"week":               selectedWeek,
-		"live_src":           liveSrc,
-		"current_week":       currentWeek,
-		"has_weeks":          hasSchedule,
+		"viewer":                viewer,
+		"live":                  liveView,
+		"playoff_truth":         s.playoffTruthMap(state, s.clock(), s.IsCommissioner(r)),
+		"has_best_of_worst_week": hasBoWWeek,
+		"best_of_worst_week":    bowWeekView,
+		"matchups":              matchups,
+		"matchups_empty":        len(matchups) == 0,
+		"my_matchup":            myMatchup,
+		"other_matchups":        otherMatchups,
+		"other_count_label":     otherMatchupsCountLabel(len(otherMatchups)),
+		"focus_active":          focusActive,
+		"focus_clear_href":      matchupWeekHref(selectedWeek),
+		"focus_clear_label":     focusClearLabel,
+		"status_line":           s.matchupStatusLine(live),
+		"leaders":               s.leaderMaps(),
+		"league":                s.leagueMapForSnapshot(r, state),
+		"week":                  selectedWeek,
+		"live_src":              liveSrc,
+		"current_week":          currentWeek,
+		"has_weeks":             hasWeeks,
 		"week_options":       weekOptions,
 		"has_previous_week":  hasPreviousWeek,
 		"previous_week_href": previousWeekHref,
@@ -2723,12 +2769,21 @@ func (s *Service) nextManagerMatchup(state PersistedState, viewer map[string]any
 		}
 		return out
 	}
-	weeks := seasonScheduleWeeks(*schedule)
+	weeks := allFantasyWeeks(state)
 	for _, weekNumber := range weeks {
 		if weekNumber < currentWeek {
 			continue
 		}
-		week, ok := scheduleWeekByNumber(*schedule, weekNumber)
+		var week ScheduleWeek
+		ok := false
+		if schedule != nil {
+			week, ok = scheduleWeekByNumber(*schedule, weekNumber)
+		}
+		if !ok {
+			if pw := playoffWeekSchedule(state.Playoffs, weekNumber); pw != nil {
+				week, ok = *pw, true
+			}
+		}
 		if !ok {
 			continue
 		}
@@ -2769,6 +2824,19 @@ func (s *Service) nextManagerMatchup(state PersistedState, viewer map[string]any
 			out["location_label"] = map[string]string{"HOME": "HOME", "AWAY": "AWAY"}[location]
 			out["href"] = matchupWeekHref(weekNumber)
 			out["message"] = ""
+			return out
+		}
+	}
+	if state.Playoffs != nil && effectivePlayoffStatus(*state.Playoffs) == PlayoffStatusPublished {
+		if active, rank, total, _, bowWeeks := teamBestOfWorstStatus(state.Playoffs, teamID, currentWeek); active {
+			out["week"] = strconv.Itoa(currentWeek)
+			out["week_label"] = fmt.Sprintf("WEEK %d · BOW", currentWeek)
+			out["href"] = "/playoffs#best-of-worst"
+			if len(bowWeeks) > 1 {
+				out["message"] = fmt.Sprintf("Best of the Worst (Weeks %d-%d cumulative) · Rank #%d · %.1f pts", bowWeeks[0], bowWeeks[len(bowWeeks)-1], rank, total)
+			} else {
+				out["message"] = fmt.Sprintf("Best of the Worst · Rank #%d · %.1f pts", rank, total)
+			}
 			return out
 		}
 	}
@@ -2918,7 +2986,7 @@ func (s *Service) teamData(r *http.Request, readOnly bool) map[string]any {
 	// published season length (state.Schedule). See teamWeekOptions' own
 	// doc comment (lineup_deadline.go) for the full "1-18 on a 14-week
 	// league" bug this closes.
-	weekSelection := teamWeekOptions(r.URL.Query().Get("week"), state.Schedule, games, now)
+	weekSelection := teamWeekOptionsForState(r.URL.Query().Get("week"), state, games, now)
 	week := weekSelection.Week
 	preset := CurrentRoster()
 	// Zone occupants (RESERVE, IR) never reach the lineup engine: general
@@ -4467,13 +4535,22 @@ func (s *Service) LiveScoresView(ctx context.Context) map[string]any {
 // when the league's current week changes while that page remains open.
 func (s *Service) LiveScoresViewForWeek(ctx context.Context, week int) (map[string]any, error) {
 	state := s.store.Snapshot()
-	if state.Schedule == nil || week <= 0 {
+	if week <= 0 {
 		return nil, fmt.Errorf("week %d is not on the published schedule", week)
 	}
-	if _, ok := scheduleWeekByNumber(*state.Schedule, week); !ok {
+	inSchedule := state.Schedule != nil
+	if inSchedule {
+		_, inSchedule = scheduleWeekByNumber(*state.Schedule, week)
+	}
+	inPlayoffs := playoffWeekSchedule(state.Playoffs, week) != nil
+	if !inSchedule && !inPlayoffs {
 		return nil, fmt.Errorf("week %d is not on the published schedule", week)
 	}
-	currentWeek := currentScheduleWeek(*state.Schedule)
+	schedCurrent := 0
+	if state.Schedule != nil {
+		schedCurrent = currentScheduleWeek(*state.Schedule)
+	}
+	currentWeek := currentFantasyWeek(state, s.clock(), schedCurrent)
 	var live LiveSnapshot
 	if week == currentWeek {
 		live = s.LiveScores(ctx)
@@ -6332,8 +6409,12 @@ func (s *Service) matchupMaps(state PersistedState, matchups []ScoreMatchup) []m
 		// standings table itself computes.
 		awayRecord := s.currentTeamRecord(state, matchup.Away.ID)
 		homeRecord := s.currentTeamRecord(state, matchup.Home.ID)
+		bracket, roundLabel := playoffMatchupMeta(state.Playoffs, matchup.ID)
 		out = append(out, map[string]any{
 			"id":               matchup.ID,
+			"bracket":          bracket,
+			"round_label":      roundLabel,
+			"is_playoff":       roundLabel != "",
 			"state":            matchup.State,
 			"live_state":       matchup.LiveState,
 			"live_state_label": LiveStateLabel(matchup.LiveState, matchup.State == MatchupStateFinal),
@@ -7954,6 +8035,55 @@ func (s *Service) actionCenterDataForSnapshot(r *http.Request, state PersistedSt
 			if !facts.Waivers.HasNextRun || resolveAt.Before(facts.Waivers.NextRun) {
 				facts.Waivers.NextRun, facts.Waivers.HasNextRun = resolveAt, true
 			}
+		}
+	}
+	if entry.Admitted {
+		dfsSummary := s.PlayoffDFSActiveSummary(r, state)
+		gameCount := actionCenterInt(dfsSummary, "game_count")
+		canEditDFS, _ := dfsSummary["can_edit"].(bool)
+		if gameCount > 0 && canEditDFS {
+			var nextLock time.Time
+			hasNextLock := false
+			if raw, ok := dfsSummary["next_open_lock_at"].(string); ok && raw != "" {
+				if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
+					nextLock, hasNextLock = parsed, true
+				}
+			}
+			facts.PlayoffDFS = ActionCenterPlayoffDFSFacts{
+				Enabled:     true,
+				Active:      true,
+				SlateCode:   fmt.Sprint(dfsSummary["active_slate"]),
+				SlateLabel:  fmt.Sprint(dfsSummary["slate_label"]),
+				FilledSlots: actionCenterInt(dfsSummary, "filled_count"),
+				TotalSlots:  len(PlayoffDFSSlotDefs),
+				NextLock:    nextLock,
+				HasNextLock: hasNextLock,
+			}
+		}
+	}
+	if hasSeat && state.Playoffs != nil && effectivePlayoffStatus(*state.Playoffs) == PlayoffStatusPublished {
+		facts.PlayoffMode.HasPlayoffHub = true
+		activeWeek := currentFantasyWeek(state, now, 0)
+		if active, rank, total, _, _ := teamBestOfWorstStatus(state.Playoffs, teamID, activeWeek); active {
+			bow := bestOfWorstLiveView(s, state, *state.Playoffs, now)
+			totalText := fmt.Sprintf("%.1f", total)
+			if rows, ok := bow["standings"].([]map[string]any); ok {
+				for _, row := range rows {
+					if fmt.Sprint(row["team_id"]) == teamID {
+						if rRank, ok := row["rank"].(int); ok && rRank > 0 {
+							rank = rRank
+						}
+						if tText, ok := row["total_text"].(string); ok && tText != "" {
+							totalText = tText
+						}
+						break
+					}
+				}
+			}
+			facts.PlayoffMode.InBestOfWorst = true
+			facts.PlayoffMode.BestOfWorstRank = rank
+			facts.PlayoffMode.BestOfWorstTotal = totalText
+			facts.PlayoffMode.BestOfWorstWeeks = fmt.Sprint(bow["weeks_label"])
 		}
 	}
 	return BuildActionCenter(facts).Data(facts.Location)

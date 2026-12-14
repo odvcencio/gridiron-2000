@@ -1,8 +1,10 @@
 package league
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 )
@@ -63,6 +65,19 @@ func (s *Service) playoffTruthMap(state PersistedState, now time.Time, commissio
 		"consolation_winner_name":    "",
 		"toilet_team_id":             "",
 		"toilet_name":                "",
+		"third_place_team_id":        "",
+		"third_place_winner_team_id": "",
+		"third_place_winner_name":    "",
+		"has_third_place":            false,
+		"third_place_matchup":        map[string]any{},
+		"has_best_of_worst":          false,
+		"best_of_worst":              map[string]any{},
+		"best_of_worst_winner_team_id": "",
+		"best_of_worst_winner_name":  "",
+		"rounds":                     []map[string]any{},
+		"next_advance_week":          0,
+		"next_advance_ready":         false,
+		"next_advance_reason":        "",
 		// The Matchups page is about the active weekly slate during the
 		// regular season. Its bracket card becomes relevant only once the
 		// league enters a postseason phase or a bracket already exists.
@@ -148,7 +163,9 @@ func (s *Service) playoffTruthMap(state PersistedState, now time.Time, commissio
 	matchups := make([]map[string]any, 0, len(copy.Matchups))
 	currentRound := 0
 	nextCount := 0
+	var thirdPlaceMatchup map[string]any
 	for _, matchup := range copy.Matchups {
+		_, roundLabel := playoffMatchupMeta(copy, matchup.ID)
 		home := s.playoffTeamMap(state, matchup.HomeTeamID)
 		away := s.playoffTeamMap(state, matchup.AwayTeamID)
 		winner := s.playoffTeamMap(state, matchup.WinnerTeamID)
@@ -165,8 +182,9 @@ func (s *Service) playoffTruthMap(state PersistedState, now time.Time, commissio
 				currentRound = matchup.Round
 			}
 		}
-		matchups = append(matchups, map[string]any{
-			"id": matchup.ID, "bracket": matchup.Bracket, "round": matchup.Round, "week": matchup.Week,
+		mMap := map[string]any{
+			"id": matchup.ID, "bracket": matchup.Bracket, "round": matchup.Round, "round_label": roundLabel, "week": matchup.Week,
+			"matchup_href":   fmt.Sprintf("/matchups?week=%d&m=%s", matchup.Week, matchup.ID),
 			"home_seed": matchup.HomeSeed, "away_seed": matchup.AwaySeed,
 			"home_team_id": matchup.HomeTeamID, "away_team_id": matchup.AwayTeamID,
 			"home_team_name": home["name"], "away_team_name": away["name"],
@@ -176,7 +194,11 @@ func (s *Service) playoffTruthMap(state PersistedState, now time.Time, commissio
 			"final": matchup.Final, "winner_team_id": matchup.WinnerTeamID, "winner_name": winner["name"],
 			"winner": winner, "tie_break_explanation": matchup.TieBreakExplanation,
 			"source": resultSource, "source_state": resultState, "observed_at": resultAt, "authoritative": resultAuthoritative,
-		})
+		}
+		if matchup.Bracket == "third-place" {
+			thirdPlaceMatchup = mMap
+		}
+		matchups = append(matchups, mMap)
 	}
 	if currentRound == 0 {
 		for _, matchup := range copy.Matchups {
@@ -189,6 +211,7 @@ func (s *Service) playoffTruthMap(state PersistedState, now time.Time, commissio
 	base["has_matchups"] = len(matchups) > 0
 	base["current_round"] = currentRound
 	base["next_matchup_count"] = nextCount
+	base["rounds"] = groupPlayoffBracketRounds(matchups, "championship")
 
 	audit := make([]map[string]any, 0, len(copy.Audit))
 	for _, entry := range copy.Audit {
@@ -208,17 +231,87 @@ func (s *Service) playoffTruthMap(state PersistedState, now time.Time, commissio
 	base["consolation_winner_name"] = s.playoffTeamMap(state, copy.ConsolationWinnerTeamID)["name"]
 	base["toilet_team_id"] = copy.ToiletTeamID
 	base["toilet_name"] = s.playoffTeamMap(state, copy.ToiletTeamID)["name"]
+	base["third_place_team_id"] = copy.ThirdPlaceTeamID
+	base["third_place_winner_team_id"] = copy.ThirdPlaceTeamID
+	base["third_place_winner_name"] = s.playoffTeamMap(state, copy.ThirdPlaceTeamID)["name"]
+	if thirdPlaceMatchup != nil {
+		base["has_third_place"] = true
+		base["third_place_matchup"] = thirdPlaceMatchup
+	}
+	if copy.BestOfWorst != nil {
+		bow := bestOfWorstLiveView(s, state, *copy, now)
+		base["has_best_of_worst"] = true
+		base["best_of_worst"] = bow
+		base["best_of_worst_winner_team_id"] = bow["winner_team_id"]
+		base["best_of_worst_winner_name"] = bow["winner_name"]
+	}
+	nextAdvWeek, nextAdvReady, nextAdvReason := s.playoffAdvanceReadiness(state, *copy, now)
+	base["next_advance_week"] = nextAdvWeek
+	base["next_advance_ready"] = nextAdvReady
+	base["next_advance_reason"] = nextAdvReason
+
 	if status == PlayoffStatusPublished && nextCount == 0 && copy.ChampionTeamID == "" {
 		base["detail"] = "Published bracket is waiting for an active round result."
 	}
 	if copy.ChampionTeamID != "" {
 		base["detail"] = fmt.Sprintf("Champion: %s. Runner-up: %s.", base["champion_name"], base["runner_up_name"])
-		if copy.ConsolationWinnerTeamID != "" {
+		if copy.ThirdPlaceTeamID != "" {
+			base["detail"] = fmt.Sprintf("%s Third place: %s.", base["detail"], base["third_place_winner_name"])
+		}
+		if copy.BestOfWorstWinnerTeamID != "" {
+			base["detail"] = fmt.Sprintf("%s Best of the Worst: %s.", base["detail"], base["best_of_worst_winner_name"])
+		} else if copy.ConsolationWinnerTeamID != "" {
 			base["detail"] = fmt.Sprintf("%s Losers-bracket winner: %s.", base["detail"], base["consolation_winner_name"])
 		}
 		base["recovery"] = "A terminal correction requires commissioner confirmation and an audit reason; earlier-round correction requires a fresh preview."
 	}
 	return base
+}
+
+func groupPlayoffBracketRounds(matchups []map[string]any, bracket string) []map[string]any {
+	byRound := map[int][]map[string]any{}
+	roundNums := []int{}
+	for _, m := range matchups {
+		if fmt.Sprint(m["bracket"]) != bracket {
+			continue
+		}
+		r, _ := m["round"].(int)
+		if _, exists := byRound[r]; !exists {
+			roundNums = append(roundNums, r)
+		}
+		byRound[r] = append(byRound[r], m)
+	}
+	sort.Ints(roundNums)
+	rounds := make([]map[string]any, 0, len(roundNums))
+	for _, r := range roundNums {
+		list := byRound[r]
+		week := 0
+		label := fmt.Sprintf("Round %d", r)
+		if len(list) > 0 {
+			if w, ok := list[0]["week"].(int); ok {
+				week = w
+			}
+			if l, ok := list[0]["round_label"].(string); ok && l != "" {
+				label = l
+			}
+		}
+		rounds = append(rounds, map[string]any{
+			"round": r, "round_label": label, "week": week, "matchups": list,
+		})
+	}
+	return rounds
+}
+
+func (s *Service) playoffAdvanceReadiness(state PersistedState, truth PlayoffState, now time.Time) (int, bool, string) {
+	if effectivePlayoffStatus(truth) != PlayoffStatusPublished {
+		return 0, false, "Publish the playoff bracket first."
+	}
+	if _, err := s.playoffRoundResultsFromLedger(state, truth, now); err == nil {
+		return currentFantasyWeek(state, now, truth.Config.StartWeek), true, "Final NFL scores and starter ledgers are ready to advance."
+	} else {
+		nextWeek := currentFantasyWeek(state, now, truth.Config.StartWeek)
+		return nextWeek, false, err.Error()
+	}
 }
 
 func playoffConfigMap(cfg PlayoffConfig) map[string]any {
@@ -227,6 +320,244 @@ func playoffConfigMap(cfg PlayoffConfig) map[string]any {
 		"qualification": cfg.Qualification, "tiebreak_order": append([]string(nil), cfg.TiebreakOrder...),
 		"byes": cfg.Byes, "division_winners_first": cfg.DivisionWinnersFirst, "reseed": cfg.Reseed,
 		"consolation": cfg.Consolation, "toilet_bowl": cfg.ToiletBowl,
+		"best_of_worst": cfg.BestOfWorst, "best_of_worst_weeks": cfg.BestOfWorstWeeks, "third_place": cfg.ThirdPlace,
+	}
+}
+
+// PlayoffsPageData assembles the dedicated /playoffs hub view model: either
+// the published multi-round Championship bracket + 3rd Place + live-overlaid
+// Best of the Worst 2-week cumulative race, or a clearly labeled PROJECTED
+// Playoff Picture from current regular-season standings when not yet published.
+func (s *Service) PlayoffsPageData(ctx context.Context, r *http.Request) map[string]any {
+	_ = ctx
+	state := s.store.Snapshot()
+	now := s.clock()
+	viewer := s.viewerForSnapshot(r, state)
+	commissioner := r != nil && s.IsCommissioner(r)
+	truthMap := s.playoffTruthMap(state, now, commissioner)
+	hasPublished := truthMap["published"] == true
+
+	var champRounds, consRounds, toiletRounds []map[string]any
+	var thirdPlaceMatchup map[string]any
+	var bestOfWorst map[string]any
+	hasThirdPlace := false
+	hasBestOfWorst := false
+	var projected map[string]any
+
+	if hasPublished && state.Playoffs != nil {
+		matchups, _ := truthMap["matchups"].([]map[string]any)
+		// Enrich matchups with full team display metadata and records for /playoffs cards.
+		var standings []Standing
+		if state.Schedule != nil {
+			ids := make([]string, 0, len(s.Teams()))
+			for _, team := range s.Teams() {
+				ids = append(ids, team.ID)
+			}
+			standings = ComputeStandings(*state.Schedule, ids, TiebreakInputs{
+				Chain:      state.Playoffs.Config.TiebreakOrder,
+				SeasonSeed: state.Schedule.Seed,
+			})
+		}
+		recordByTeam := map[string]string{}
+		for _, st := range standings {
+			recordByTeam[st.TeamID] = fmt.Sprintf("%d-%d", st.Wins, st.Losses)
+		}
+		enriched := make([]map[string]any, 0, len(matchups))
+		for _, m := range matchups {
+			item := make(map[string]any, len(m)+4)
+			for k, v := range m {
+				item[k] = v
+			}
+			homeID := fmt.Sprint(m["home_team_id"])
+			awayID := fmt.Sprint(m["away_team_id"])
+			homeCard := s.teamMap(s.teamView(state, homeID))
+			if rec := recordByTeam[homeID]; rec != "" {
+				homeCard["record"] = rec
+			}
+			item["home"] = homeCard
+			if awayID != "" {
+				awayCard := s.teamMap(s.teamView(state, awayID))
+				if rec := recordByTeam[awayID]; rec != "" {
+					awayCard["record"] = rec
+				}
+				item["away"] = awayCard
+			}
+			if fmt.Sprint(item["bracket"]) == "third-place" {
+				hasThirdPlace = true
+				thirdPlaceMatchup = item
+			}
+			enriched = append(enriched, item)
+		}
+		champRounds = groupPlayoffBracketRounds(enriched, "championship")
+		consRounds = groupPlayoffBracketRounds(enriched, "consolation")
+		toiletRounds = groupPlayoffBracketRounds(enriched, "toilet")
+		if bow, ok := truthMap["best_of_worst"].(map[string]any); ok && truthMap["has_best_of_worst"] == true {
+			hasBestOfWorst = true
+			bestOfWorst = bow
+		}
+	} else {
+		projected = s.projectedPlayoffPicture(state)
+	}
+
+	championID := fmt.Sprint(truthMap["champion_team_id"])
+	runnerUpID := fmt.Sprint(truthMap["runner_up_team_id"])
+	thirdID := fmt.Sprint(truthMap["third_place_winner_team_id"])
+	bowWinnerID := fmt.Sprint(truthMap["best_of_worst_winner_team_id"])
+	championCard := blankTeamMap()
+	if championID != "" {
+		championCard = s.teamMap(s.teamView(state, championID))
+	}
+	runnerUpCard := blankTeamMap()
+	if runnerUpID != "" {
+		runnerUpCard = s.teamMap(s.teamView(state, runnerUpID))
+	}
+	thirdCard := blankTeamMap()
+	if thirdID != "" {
+		thirdCard = s.teamMap(s.teamView(state, thirdID))
+	}
+	bowWinnerCard := blankTeamMap()
+	if bowWinnerID != "" {
+		bowWinnerCard = s.teamMap(s.teamView(state, bowWinnerID))
+	}
+
+	return map[string]any{
+		"viewer":                  viewer,
+		"league":                  s.leagueMapForSnapshot(r, state),
+		"playoff_truth":           truthMap,
+		"has_published_bracket":   hasPublished,
+		"is_projected":            !hasPublished,
+		"projected_picture":       projected,
+		"championship_rounds":     champRounds,
+		"has_third_place":         hasThirdPlace,
+		"third_place_matchup":     thirdPlaceMatchup,
+		"has_best_of_worst":       hasBestOfWorst,
+		"best_of_worst":           bestOfWorst,
+		"has_consolation":         len(consRounds) > 0,
+		"consolation_rounds":      consRounds,
+		"has_toilet_bowl":         len(toiletRounds) > 0,
+		"toilet_bowl_rounds":      toiletRounds,
+		"has_champion":            championID != "",
+		"champion":                championCard,
+		"runner_up":               runnerUpCard,
+		"has_third_place_winner":  thirdID != "",
+		"third_place_winner":      thirdCard,
+		"has_best_of_worst_winner": bowWinnerID != "",
+		"best_of_worst_winner":    bowWinnerCard,
+		"playoff_dfs_callout":     s.PlayoffDFSActiveSummary(r, state),
+	}
+}
+
+func (s *Service) projectedPlayoffPicture(state PersistedState) map[string]any {
+	teams := s.Teams()
+	teamIDs := make([]string, 0, len(teams))
+	divisions := make(map[string]string, len(teams))
+	for _, team := range teams {
+		teamIDs = append(teamIDs, team.ID)
+		divisions[team.ID] = team.Division
+	}
+	cfg := s.cfg.Postseason
+	isDefaultPreview := false
+	if cfg.TeamCount < 2 {
+		isDefaultPreview = true
+		count := len(teams)
+		if count > 8 {
+			count = 8
+		}
+		startWeek := 15
+		if state.Schedule != nil && len(state.Schedule.Weeks) > 0 {
+			maxWk := 0
+			for _, wk := range state.Schedule.Weeks {
+				if wk.Week > maxWk {
+					maxWk = wk.Week
+				}
+			}
+			if maxWk > 0 && maxWk+1 <= 17 {
+				startWeek = maxWk + 1
+			}
+		}
+		cfg = PlayoffConfig{
+			TeamCount:        count,
+			StartWeek:        startWeek,
+			RoundLengthWeeks: 1,
+			Qualification:    "top-record",
+			Reseed:           true,
+			BestOfWorst:      "round1-losers",
+			BestOfWorstWeeks: 2,
+			ThirdPlace:       true,
+		}
+	}
+	var standings []Standing
+	if state.Schedule != nil {
+		standings = ComputeStandings(*state.Schedule, teamIDs, TiebreakInputs{
+			Chain:      cfg.TiebreakOrder,
+			SeasonSeed: state.Schedule.Seed,
+		})
+	} else {
+		for i, id := range teamIDs {
+			standings = append(standings, Standing{TeamID: id, Rank: i + 1})
+		}
+	}
+	recMap := map[string]Standing{}
+	for _, st := range standings {
+		recMap[st.TeamID] = st
+	}
+	seeds, err := SeedPlayoffs(standings, divisions, cfg)
+	if err != nil {
+		return map[string]any{
+			"status_label":       "PROJECTED // NOT YET PUBLISHED",
+			"is_default_preview": isDefaultPreview,
+			"seeds":              []map[string]any{},
+			"quarterfinals":      []map[string]any{},
+			"format_summary":     "Playoff seeding will compute once regular-season standings exist.",
+		}
+	}
+	seedViews := make([]map[string]any, 0, len(seeds))
+	for _, seed := range seeds {
+		card := s.teamMap(s.teamView(state, seed.TeamID))
+		st := recMap[seed.TeamID]
+		seedViews = append(seedViews, map[string]any{
+			"seed":     seed.Seed,
+			"team_id":  seed.TeamID,
+			"team":     card,
+			"record":   fmt.Sprintf("%d-%d", st.Wins, st.Losses),
+			"points":   fmt.Sprintf("%.1f", st.PointsFor),
+			"source":   seed.Source,
+			"tiebreak": seed.TieBreakExplanation,
+		})
+	}
+	round1, _ := pairBracketRound1(seeds, "championship", cfg.StartWeek)
+	matchupViews := make([]map[string]any, 0, len(round1))
+	for _, m := range round1 {
+		awayCard := blankTeamMap()
+		if m.AwayTeamID != "" {
+			awayCard = s.teamMap(s.teamView(state, m.AwayTeamID))
+		}
+		matchupViews = append(matchupViews, map[string]any{
+			"id":        m.ID,
+			"week":      m.Week,
+			"home_seed": m.HomeSeed,
+			"away_seed": m.AwaySeed,
+			"home":      s.teamMap(s.teamView(state, m.HomeTeamID)),
+			"away":      awayCard,
+			"bye":       m.AwayTeamID == "",
+		})
+	}
+	formatSummary := fmt.Sprintf("Top %d qualify starting Week %d.", cfg.TeamCount, cfg.StartWeek)
+	if cfg.BestOfWorst == "round1-losers" {
+		formatSummary += " Round 1 losers drop into Best of the Worst (most cumulative points over 2 weeks)."
+	} else if cfg.BestOfWorst == "non-playoff" {
+		formatSummary += " Non-playoff teams compete in Best of the Worst (most cumulative points over 2 weeks)."
+	}
+	if cfg.ThirdPlace {
+		formatSummary += " Semifinal losers play for 3rd place."
+	}
+	return map[string]any{
+		"status_label":       "PROJECTED // NOT YET PUBLISHED",
+		"is_default_preview": isDefaultPreview,
+		"start_week":         cfg.StartWeek,
+		"seeds":              seedViews,
+		"quarterfinals":      matchupViews,
+		"format_summary":     formatSummary,
 	}
 }
 

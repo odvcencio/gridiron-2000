@@ -16602,26 +16602,25 @@ a.skip-link {
    heights above this band's own 900px ceiling. */
 @media (min-width: 56.25rem) and (max-height: 56.25rem) {
   .site-rail .rail-head {
-    padding: var(--space-sm) var(--space-md);
-    gap: var(--space-xs);
+    padding: 0.35rem var(--space-md);
+    gap: 0.2rem;
   }
 
   .site-rail .primary-navigation__groups {
-    gap: 0.3rem;
-    padding-block: var(--space-xs);
+    gap: 0.16rem;
+    padding-block: 0.25rem;
   }
 
-  /* 19 destinations since the Trophies link joined the League group:
-     1.45rem plus a 1.3 line height keeps League settings inside the rail
-     at 1440x900 (TestBrowserDesktopRailFitsAt900And800). */
+  /* 21 destinations with Playoffs + Playoff Blitz: tightened rhythm keeps
+     League settings inside the rail at 1440x900 (TestBrowserDesktopRailFitsAt900And800). */
   .site-rail .navigation-link {
-    min-height: 1.45rem;
-    padding-block: 0.05rem;
-    line-height: 1.3;
+    min-height: 1.28rem;
+    padding-block: 0.02rem;
+    line-height: 1.2;
   }
 
   .site-rail .navigation-group + .navigation-group {
-    padding-top: 0.2rem;
+    padding-top: 0.14rem;
   }
 
   .site-rail .navigation-group__label {
@@ -16631,19 +16630,10 @@ a.skip-link {
   }
 
   .site-rail .navigation-account {
-    padding: var(--space-xs) var(--space-md);
-    min-height: 3.25rem;
+    padding: 0.25rem var(--space-md);
+    min-height: 2.8rem;
   }
 
-  /* Scroll cue: a bottom fade signals more content past the visible
-     edge, and scroll-padding-block keeps a keyboard-focused link (the
-     last one especially) landing clear of that fade rather than half
-     hidden beneath it — the same mask-image idiom this file already
-     uses for the horizontally-scrolling .team-command-strip and
-     .draft-available-head__chips (both above). Scoped to this
-     height-constrained band only: a taller desktop viewport already
-     fits every destination with no scrolling at all, so it gets no
-     fade to avoid implying a scroll that is not actually there. */
   .site-rail .primary-navigation__groups {
     scroll-padding-block: 2rem;
     -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 1.5rem), transparent 100%);
@@ -16656,27 +16646,27 @@ a.skip-link {
    this height, this one layered on top. */
 @media (min-width: 56.25rem) and (max-height: 50rem) {
   .site-rail .navigation-link {
-    min-height: 1.25rem;
+    min-height: 1.12rem;
     padding-block: 0;
-    line-height: 1.2;
+    line-height: 1.12;
   }
 
   .site-rail .primary-navigation__groups {
-    gap: 0.1rem;
-    padding-block: 0.3rem;
+    gap: 0.05rem;
+    padding-block: 0.2rem;
   }
 
   .site-rail .navigation-group + .navigation-group {
-    padding-top: 0.1rem;
+    padding-top: 0.06rem;
   }
 
   .site-rail .navigation-account {
-    min-height: 2.6rem;
-    padding-block: 0.3rem;
+    min-height: 2.3rem;
+    padding-block: 0.2rem;
   }
 
   .site-rail .rail-head {
-    padding: 0.4rem var(--space-md);
+    padding: 0.3rem var(--space-md);
   }
 }
 
@@ -23268,7 +23258,7 @@ body.is-on-clock .draft-command__pill-sentence {
   }
 }
 
-@media (max-width: 38rem) {
+@media (width <= 38rem) {
   .home-pulse-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -23338,4 +23328,331 @@ body.is-on-clock .draft-command__pill-sentence {
   border-left: 3px solid var(--color-accent-cyan);
   background: color-mix(in srgb, var(--color-cyan-haze) 45%, transparent);
   padding-left: calc(var(--space-sm) - 3px);
+}
+
+/* ===== Playoff Hub (/playoffs) ===== */
+.playoffs-page {
+  display: grid;
+  gap: var(--space-lg);
+}
+
+.playoffs-hero {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: var(--space-md);
+}
+
+.playoffs-hero__copy,
+.playoffs-hero__meta {
+  min-width: 0;
+}
+
+.playoffs-hero__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  align-items: center;
+}
+
+.playoffs-podium {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr));
+  gap: var(--space-md);
+}
+
+.playoffs-podium__card {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  padding: var(--space-md);
+  display: grid;
+  gap: 0.35rem;
+}
+
+.playoffs-podium__card--champion {
+  border-color: var(--color-accent-cyan);
+  background: color-mix(in srgb, var(--color-cyan-haze) 45%, var(--color-surface));
+}
+
+.playoff-projected,
+.playoff-bracket,
+.playoff-third-place,
+.playoff-bow,
+.playoff-dfs-callout {
+  display: grid;
+  gap: var(--space-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  padding: var(--space-md);
+  min-width: 0;
+}
+
+.playoff-projected__banner {
+  border-left: 3px solid var(--color-gold);
+  padding: var(--space-sm) var(--space-md);
+  background: color-mix(in srgb, var(--color-surface-raised) 90%, var(--color-gold) 10%);
+}
+
+.playoff-seeds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-sm);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.playoff-seed {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-sm);
+  border: 1px solid var(--color-border);
+  padding: var(--space-sm);
+  min-width: 0;
+}
+
+.playoff-seed__rank {
+  font-weight: 700;
+  color: var(--color-accent-cyan);
+}
+
+.playoff-bracket-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: var(--space-md);
+  align-items: start;
+}
+
+.playoff-round {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.playoff-round__matchups {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.playoff-matchup {
+  display: grid;
+  gap: 0.45rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-canvas, var(--color-surface));
+  padding: var(--space-sm) var(--space-md);
+  color: inherit;
+  text-decoration: none;
+  min-height: 44px;
+}
+
+.playoff-matchup:hover,
+.playoff-matchup:focus-visible {
+  border-color: var(--color-accent-cyan);
+}
+
+.playoff-matchup__meta {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  font-size: var(--type-2xs);
+  color: var(--color-text-muted);
+}
+
+.playoff-matchup__team {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.playoff-matchup__seed {
+  color: var(--color-text-muted);
+  font-size: var(--type-xs);
+  margin-right: 0.35rem;
+}
+
+.playoff-matchup__winner {
+  font-weight: 700;
+  color: var(--color-accent-cyan);
+}
+
+.playoff-matchup__tiebreak {
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-text-muted);
+}
+
+.playoff-bow-table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.playoff-bow-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--type-sm);
+}
+
+.playoff-bow-table th,
+.playoff-bow-table td {
+  padding: 0.55rem 0.65rem;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.playoff-bow__live {
+  color: var(--color-accent-cyan);
+}
+
+.playoff-bow__winner {
+  background: color-mix(in srgb, var(--color-cyan-haze) 40%, transparent);
+}
+
+.playoff-dfs-callout {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.playoff-dfs-callout__meta {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+/* ===== Playoff Blitz (/dfs) ===== */
+.dfs-page {
+  display: grid;
+  gap: var(--space-lg);
+}
+
+.dfs-hero {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: var(--space-md);
+}
+
+.dfs-slate-tabs,
+.dfs-pos-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.dfs-slate-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  padding: 0.45rem 0.85rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: inherit;
+  text-decoration: none;
+  font-size: var(--type-xs);
+  font-weight: 600;
+}
+
+.dfs-slate-tab[aria-current="true"],
+.dfs-slate-tab:hover,
+.dfs-slate-tab:focus-visible {
+  border-color: var(--color-accent-cyan);
+  background: color-mix(in srgb, var(--color-cyan-haze) 55%, var(--color-surface));
+}
+
+.dfs-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: var(--space-sm);
+}
+
+.dfs-slot-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.dfs-slot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  padding: var(--space-sm) var(--space-md);
+  min-height: 48px;
+  min-width: 0;
+}
+
+.dfs-slot-row .board-button,
+.dfs-slot-row .draft-button,
+.dfs-pool .board-button,
+.dfs-pool .draft-button {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.dfs-pool,
+.dfs-leaderboard {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.dfs-games-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: var(--space-sm);
+}
+
+.dfs-overall-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.dfs-overall-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--type-sm);
+}
+
+.dfs-overall-table th,
+.dfs-overall-table td {
+  padding: 0.55rem 0.65rem;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.dfs-champion-banner {
+  border: 1px solid var(--color-accent-cyan);
+  background: color-mix(in srgb, var(--color-cyan-haze) 50%, var(--color-surface));
+  padding: var(--space-md);
+}
+
+@media (width <= 56.24rem) {
+  .playoffs-hero,
+  .playoff-dfs-callout,
+  .dfs-hero {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .playoff-dfs-callout .button,
+  .dfs-slate-tab {
+    min-height: 44px;
+  }
 }

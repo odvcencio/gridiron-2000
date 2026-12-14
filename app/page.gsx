@@ -666,7 +666,7 @@ func Page() Node {
 		</If>
 		<If cond={data.viewer.signed_in && data.playoff_truth.season_phase == "preseason"}>
 			<section class="score-command playoff-truth-card playoff-truth-card--compact" aria-labelledby="home-playoff-truth-heading">
-				<p id="home-playoff-truth-heading"><span class="position-chip">{data.playoff_truth.status_label}</span> {data.playoff_truth.headline} — bracket truth opens after the regular season. <a href="/matchups" data-gosx-link class="access-link">Open Matchups →</a></p>
+				<p id="home-playoff-truth-heading"><span class="position-chip">{data.playoff_truth.status_label}</span> {data.playoff_truth.headline} — bracket truth opens after the regular season. <a href="/playoffs" data-gosx-link class="access-link">Open Playoff Hub →</a> <a href="/matchups" data-gosx-link class="access-link">Open Matchups →</a></p>
 			</section>
 		</If>
 		<If cond={data.viewer.signed_in && data.playoff_truth.season_phase != "preseason"}>
@@ -680,9 +680,20 @@ func Page() Node {
 			<If cond={data.playoff_truth.has_matchups}>
 				<div class="pool-stats"><div class="pool-stat"><span>Round</span><b class="mono">{data.playoff_truth.current_round}</b></div><div class="pool-stat"><span>Next matchups</span><b class="mono">{data.playoff_truth.next_matchup_count}</b></div><div class="pool-stat"><span>Final week</span><b class="mono">{data.playoff_truth.final_week}</b></div></div>
 			</If>
+			<a href="/playoffs" data-gosx-link class="access-link">Open Playoff Hub →</a>
 			<a href="/matchups" data-gosx-link class="access-link">Open Matchups and bracket truth →</a>
 			<If cond={data.viewer.is_commissioner}><a href="/admin?section=playoffs#admin-playoffs" data-gosx-link class="access-link">Open commissioner controls →</a></If>
 		</section>
+		</If>
+		<If cond={data.viewer.signed_in && data.playoff_dfs_summary.enabled}>
+			<section class="score-command playoff-dfs-callout-home" aria-labelledby="home-playoff-dfs-heading">
+				<header class="section-heading section-heading--split">
+					<div><span class="section-index">{"PLAYOFF BLITZ // " + data.playoff_dfs_summary.slate_label}</span><h2 id="home-playoff-dfs-heading">Postseason DFS</h2></div>
+					<span class="position-chip">{"9 SEATS"}</span>
+				</header>
+				<p>{data.playoff_dfs_summary.filled_count + " of 9 seats filled · Overall " + data.playoff_dfs_summary.overall_points + " pts"}</p>
+				<a href="/dfs" data-gosx-link class="access-link">Open Playoff Blitz →</a>
+			</section>
 		</If>
 		<If cond={data.viewer.signed_in && data.draft.complete}>
 			<section class="score-command draft-results-card" aria-labelledby="home-draft-results-heading">

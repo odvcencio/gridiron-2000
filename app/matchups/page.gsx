@@ -503,7 +503,27 @@ func MatchupScoreBlock() Node {
 					<If cond={data.playoff_truth.source != ""}><p class="scoring-note mono">SOURCE {data.playoff_truth.source} · {data.playoff_truth.source_state} · FINAL WEEK {data.playoff_truth.final_week}</p></If>
 					<If cond={data.playoff_truth.recovery != ""}><p class="demo-message"><strong>RECOVERY:</strong> {data.playoff_truth.recovery}</p></If>
 					<If cond={data.playoff_truth.has_matchups}><div class="activity-feed"><Each of={data.playoff_truth.matchups} as="matchup"><div class="activity-item"><p><strong>{matchup.bracket} · ROUND {matchup.round} · WEEK {matchup.week}</strong> {matchup.home_team_name} {matchup.home_score_text} — {matchup.away_team_name} {matchup.away_score_text}</p><small>{matchup.tie_break_explanation}</small></div></Each></div></If>
+					<a href="/playoffs" data-gosx-link class="access-link">Open Playoff Hub →</a>
 					<a href="/help/commissioner-operations" data-gosx-link class="access-link">Read postseason and recovery help →</a>
+				</section>
+			</If>
+			<If cond={data.has_best_of_worst_week}>
+				<section class="score-command playoff-bow-card card" id="matchups-best-of-worst" aria-labelledby="matchups-bow-heading">
+					<header class="section-heading section-heading--split">
+						<div><span class="section-index">{"BEST OF THE WORST // " + data.best_of_worst_week.weeks_label}</span><h2 id="matchups-bow-heading">{data.best_of_worst_week.mode_label}</h2></div>
+						<If cond={data.best_of_worst_week.is_final}><span class="position-chip">FINAL</span></If>
+						<If cond={data.best_of_worst_week.is_final == false}><span class="position-chip">LIVE RACE</span></If>
+					</header>
+					<p class="scoring-note">Not head-to-head · cumulative fantasy points across {data.best_of_worst_week.weeks_label}.</p>
+					<div class="activity-feed">
+						<Each of={data.best_of_worst_week.standings} as="row">
+							<div class="activity-item">
+								<p><strong>{"#" + row.rank}</strong> {row.team_name} <b class="mono">{row.total_text + " pts"}</b></p>
+								<small class="mono">{"Seed #" + row.original_seed + " · Best week " + row.best_week_text + " · Gap " + row.gap_text}</small>
+							</div>
+						</Each>
+					</div>
+					<a href="/playoffs#best-of-worst" data-gosx-link class="access-link">Full Best of the Worst standings →</a>
 				</section>
 			</If>
 		</aside>

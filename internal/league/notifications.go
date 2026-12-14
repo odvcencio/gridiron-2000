@@ -1818,6 +1818,72 @@ func (s *Service) buildPlayoffUpdate(state PersistedState, truth PlayoffState, a
 			break
 		}
 	}
+	if truth.ThirdPlaceTeamID != "" {
+		thirdPlaceName := s.teamView(state, truth.ThirdPlaceTeamID).Name
+		if strings.TrimSpace(thirdPlaceName) == "" {
+			thirdPlaceName = truth.ThirdPlaceTeamID
+		}
+		rows = append(rows, []string{"3RD PLACE", thirdPlaceName, "FINAL"})
+	}
+	if truth.BestOfWorst != nil {
+		bow := truth.BestOfWorst
+		bowIndex := -1
+		for i := range bow.Standings {
+			if bow.Standings[i].TeamID == member.TeamID {
+				bowIndex = i
+				break
+			}
+		}
+		if bowIndex < 0 && bow.WinnerTeamID != "" {
+			for i := range bow.Standings {
+				if bow.Standings[i].TeamID == bow.WinnerTeamID {
+					bowIndex = i
+					break
+				}
+			}
+		}
+		if bowIndex >= 0 || bow.WinnerTeamID != "" {
+			subjectID := member.TeamID
+			rank := 0
+			total := 0.0
+			if bowIndex >= 0 {
+				standing := bow.Standings[bowIndex]
+				subjectID = standing.TeamID
+				rank = standing.Rank
+				if rank == 0 {
+					rank = bowIndex + 1
+				}
+				total = standing.TotalScore
+				if total == 0 && len(standing.WeekScores) > 0 {
+					for _, score := range standing.WeekScores {
+						total += score
+					}
+				}
+			} else if bow.WinnerTeamID != "" {
+				subjectID = bow.WinnerTeamID
+			}
+			subjectName := s.teamView(state, subjectID).Name
+			if strings.TrimSpace(subjectName) == "" {
+				subjectName = subjectID
+			}
+			detail := subjectName
+			if bowIndex >= 0 {
+				detail = fmt.Sprintf("%s · #%d · %.1f pts (2-week total)", subjectName, rank, total)
+			}
+			if bow.WinnerTeamID != "" {
+				winnerName := s.teamView(state, bow.WinnerTeamID).Name
+				if strings.TrimSpace(winnerName) == "" {
+					winnerName = bow.WinnerTeamID
+				}
+				detail += fmt.Sprintf(" · Winner: %s", winnerName)
+			}
+			rows = append(rows, []string{
+				"BEST OF WORST",
+				detail,
+				map[bool]string{true: "FINAL", false: "WAITING"}[bow.Final || bow.WinnerTeamID != ""],
+			})
+		}
+	}
 	blocks := []emailkit.Block{
 		emailkit.Headline{Title: "PLAYOFF TRUTH " + subjectVerb + ".", Lede: fmt.Sprintf("The commissioner %s the persisted bracket. %s remains the one shared bracket truth; your team is %s.", verb, memberTeam, memberTeam)},
 	}

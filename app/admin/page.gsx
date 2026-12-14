@@ -1205,8 +1205,30 @@ func Page() Node {
 					<p class="scoring-note"><strong>STATUS:</strong> {data.playoff_truth.detail}</p>
 					<If cond={data.playoff_truth.recovery != ""}><p class="demo-message"><strong>RECOVERY:</strong> {data.playoff_truth.recovery}</p></If>
 					<If cond={data.playoff_truth.season_phase == "playoffs"}>
-						<form method="post" action={actionPath("playoff-preview")} data-gosx-managed="true" class="clock-controls">
+						<form method="post" action={actionPath("playoff-preview")} data-gosx-managed="true" class="season-control-form">
 							<input type="hidden" name="csrf_token" value={csrf.token}></input>
+							<div class="roster-shape-form-grid">
+								<label class="roster-shape-field">
+									<span class="mono">BEST OF THE WORST</span>
+									<select class="scoring-input" name="best_of_worst">
+										<option value="">League config default</option>
+										<option value="round1-losers">Round 1 losers (cumulative)</option>
+										<option value="non-playoff">Non-playoff teams (cumulative)</option>
+									</select>
+								</label>
+								<label class="roster-shape-field">
+									<span class="mono">BOW WEEKS (OPTIONAL)</span>
+									<input class="scoring-input" type="number" name="best_of_worst_weeks" min="1" max="3" placeholder="2"></input>
+								</label>
+								<label class="roster-shape-field">
+									<span class="mono">3RD PLACE GAME</span>
+									<select class="scoring-input" name="third_place">
+										<option value="">League config default</option>
+										<option value="true">Include 3rd place matchup</option>
+										<option value="false">No 3rd place matchup</option>
+									</select>
+								</label>
+							</div>
 							<button class="button button--primary" type="submit">Build commissioner preview</button>
 						</form>
 					</If>
@@ -1228,7 +1250,9 @@ func Page() Node {
 							<input type="hidden" name="csrf_token" value={csrf.token}></input>
 							<button class="button button--primary" type="submit">Apply final scoring ledger</button>
 						</form>
+						<If cond={data.playoff_truth.next_advance_reason != ""}><p class="scoring-note"><strong>LEDGER STATUS:</strong> {data.playoff_truth.next_advance_reason}</p></If>
 						<p class="scoring-note">Advancement waits until every active matchup week is final, complete, available, and authoritative. A retry is safe.</p>
+						<a href="/playoffs" data-gosx-link class="access-link">Open Playoff Hub →</a>
 						<form method="post" action={actionPath("playoff-correct")} data-gosx-managed="true" class="season-control-form">
 							<input type="hidden" name="csrf_token" value={csrf.token}></input>
 							<div class="roster-shape-form-grid">
@@ -1242,6 +1266,14 @@ func Page() Node {
 							<button class="button button--ghost" type="submit">Record confirmed correction</button>
 						</form>
 						<p class="demo-message"><strong>CONSEQUENCE:</strong> terminal corrections are audited. Earlier-round corrections are refused here because downstream participants would otherwise be stale; build a fresh preview instead.</p>
+					</If>
+					<If cond={data.playoff_truth.has_best_of_worst}>
+						<div class="activity-feed" aria-label="Best of the Worst standings">
+							<p class="scoring-note"><strong>{data.playoff_truth.best_of_worst.mode_label}</strong> ({data.playoff_truth.best_of_worst.weeks_label} · cumulative points, not head-to-head)</p>
+							<Each of={data.playoff_truth.best_of_worst.standings} as="row">
+								<div class="activity-item"><p><strong>{"#" + row.rank}</strong> {row.team_name} <b class="mono">{row.total_text + " pts"}</b></p><small class="mono">{"Seed #" + row.original_seed + " · Best week " + row.best_week_text}</small></div>
+							</Each>
+						</div>
 					</If>
 					<If cond={data.playoff_truth.has_matchups}>
 						<div class="activity-feed" aria-label="Persisted playoff matchups">

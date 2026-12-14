@@ -203,6 +203,41 @@ that exact preview.
 | `reseed` | Re-seeds advancing teams at each round when true; otherwise preserves the fixed bracket. |
 | `consolation` | Creates a consolation bracket from first-round championship losers. |
 | `toiletBowl` | Creates the optional inverse-seeded losers bracket for non-playoff teams. |
+| `bestOfWorst` | Selects the Best of the Worst side bracket: `""` (off), `"round1-losers"`, or `"non-playoff"`. |
+| `bestOfWorstWeeks` | Number of weeks the Best of the Worst bracket runs. Default 2; seeding/progression uses cumulative total points across weeks. |
+| `thirdPlace` | When true, semifinal losers play a Week Final 3rd-place H2H game. Default false. |
+
+`postseason.bestOfWorst` selects the Best of the Worst side bracket: `""`
+(disabled, the default), `"round1-losers"` (teams that lost their first
+championship-bracket round), or `"non-playoff"` (teams that did not qualify
+for the championship bracket). `postseason.bestOfWorstWeeks` is the number
+of weeks that side bracket runs (default 2); Best of the Worst seeding and
+progression use cumulative total points across weeks, not any single week's
+score. `postseason.thirdPlace` (default `false`) enables a third-place game:
+when true, semifinal losers play Week Final 3rd-place H2H game to decide
+third place.
+
+An 8-team Playoffs + Best of the Worst + 3rd Place example:
+
+```json
+{
+  "postseason": {
+    "teamCount": 8,
+    "startWeek": 15,
+    "roundLengthWeeks": 1,
+    "qualification": "top-record",
+    "tiebreakOrder": ["record", "head-to-head", "points-for", "pickem", "seeded-draw"],
+    "byes": 0,
+    "divisionWinnersFirst": false,
+    "reseed": true,
+    "consolation": false,
+    "toiletBowl": false,
+    "bestOfWorst": "round1-losers",
+    "bestOfWorstWeeks": 2,
+    "thirdPlace": true
+  }
+}
+```
 
 Every persisted matchup carries its tie-break explanation and result source
 provenance. Partial, stale, degraded, or unavailable scores cannot advance a
