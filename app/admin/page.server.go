@@ -596,24 +596,13 @@ func init() {
 				bestOfWorst := strings.TrimSpace(ctx.FormData["best_of_worst"])
 				bowWeeksRaw := strings.TrimSpace(ctx.FormData["best_of_worst_weeks"])
 				thirdPlaceRaw := strings.TrimSpace(ctx.FormData["third_place"])
+				opts, hasOverride, overrideErr := applyPlayoffPreviewFormOverrides(league.Default().Config().Postseason, bestOfWorst, bowWeeksRaw, thirdPlaceRaw)
+				if overrideErr != nil {
+					return action.Validation(overrideErr.Error(), map[string]string{"admin": overrideErr.Error()}, ctx.FormData)
+				}
 				var preview league.PlayoffState
 				var err error
-				if bestOfWorst != "" || bowWeeksRaw != "" || thirdPlaceRaw != "" {
-					opts := league.Default().Config().Postseason
-					if bestOfWorst != "" {
-						opts.BestOfWorst = bestOfWorst
-					}
-					if bowWeeksRaw != "" {
-						parsedWeeks, convErr := strconv.Atoi(bowWeeksRaw)
-						if convErr != nil || parsedWeeks <= 0 {
-							message := "best of the worst weeks must be a positive integer"
-							return action.Validation(message, map[string]string{"admin": message}, ctx.FormData)
-						}
-						opts.BestOfWorstWeeks = parsedWeeks
-					}
-					if thirdPlaceRaw != "" {
-						opts.ThirdPlace = thirdPlaceRaw == "true" || thirdPlaceRaw == "1" || thirdPlaceRaw == "on"
-					}
+				if hasOverride {
 					preview, err = league.Default().AdminPreviewPlayoffsWithOptions(ctx.Request, league.Default().Now(), &opts)
 				} else {
 					preview, err = league.Default().AdminPreviewPlayoffs(ctx.Request, league.Default().Now())
@@ -1223,3 +1212,30 @@ var rosterShapeSlotKeys = []string{"QB", "RB", "WR", "TE", "FLEX", "SUPERFLEX", 
 // key set above — a reserve zone or a roster limit gates on a player's
 // actual position, never a lineup slot name.
 var rosterZonePositionKeys = []string{"QB", "RB", "WR", "TE", "DST", "K", "P"}
+
+func applyPlayoffPreviewFormOverrides(base league.PlayoffConfig, bestOfWorst, bowWeeksRaw, thirdPlaceRaw string) (league.PlayoffConfig, bool, error) {
+	if bestOfWorst == "" && bowWeeksRaw == "" && thirdPlaceRaw == "" {
+		return base, false, nil
+	}
+	opts := base
+	if bestOfWorst != "" {
+		opts.BestOfWorst = bestOfWorst
+		switch bestOfWorst {
+		case "round1-losers":
+			opts.Consolation = false
+		case "non-playoff":
+			opts.ToiletBowl = false
+		}
+	}
+	if bowWeeksRaw != "" {
+		parsedWeeks, err := strconv.Atoi(bowWeeksRaw)
+		if err != nil || parsedWeeks <= 0 {
+			return league.PlayoffConfig{}, false, fmt.Errorf("best of the worst weeks must be a positive integer")
+		}
+		opts.BestOfWorstWeeks = parsedWeeks
+	}
+	if thirdPlaceRaw != "" {
+		opts.ThirdPlace = thirdPlaceRaw == "true" || thirdPlaceRaw == "1" || thirdPlaceRaw == "on"
+	}
+	return opts, true, nil
+}
