@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gridiron-2000/internal/identity"
 )
 
 func TestSweepBlitzGameForTeamCaseInsensitive(t *testing.T) {
@@ -266,5 +268,65 @@ func TestSweepOpenDBEscapesSpecialPathChars(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "weird")); err == nil {
 		t.Fatal("database leaked to the #-truncated path; the # in the path corrupted the DSN")
+	}
+}
+
+func TestSweepSQLiteFileURIAndRelativePaths(t *testing.T) {
+	if got, want := sqliteFileURI("data/league.db", "mode=ro"), "file:data/league.db?mode=ro"; got != want {
+		t.Fatalf("sqliteFileURI(relative) = %q, want %q", got, want)
+	}
+	if got, want := sqliteFileURI("/app/data/league.db", "mode=ro"), "file:///app/data/league.db?mode=ro"; got != want {
+		t.Fatalf("sqliteFileURI(absolute) = %q, want %q", got, want)
+	}
+
+	root := t.TempDir()
+	t.Chdir(root)
+	if err := os.MkdirAll("data", 0o750); err != nil {
+		t.Fatalf("mkdir data: %v", err)
+	}
+
+	relDB, err := openDB("data/league.db")
+	if err != nil {
+		t.Fatalf("openDB(data/league.db): %v", err)
+	}
+	var mode string
+	if err := relDB.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil {
+		_ = relDB.Close()
+		t.Fatalf("PRAGMA journal_mode on relative path: %v", err)
+	}
+	if !strings.EqualFold(mode, "wal") {
+		_ = relDB.Close()
+		t.Fatalf("journal_mode = %q, want wal", mode)
+	}
+	if err := migrateDB(relDB); err != nil {
+		_ = relDB.Close()
+		t.Fatalf("migrateDB(data/league.db): %v", err)
+	}
+	if err := relDB.Close(); err != nil {
+		t.Fatalf("close relative db: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "data", "league.db")); err != nil {
+		t.Fatalf("relative data/league.db missing on disk: %v", err)
+	}
+
+	report := PreflightIdentityAliasesFromSQLiteSnapshot("data/league.db", identity.Resolver{})
+	if report.ConflictCategory != "" {
+		t.Fatalf("PreflightIdentityAliasesFromSQLiteSnapshot(data/league.db) = %+v, want empty ConflictCategory", report)
+	}
+
+	weirdRelDir := filepath.Join("rel#%?dir")
+	if err := os.MkdirAll(weirdRelDir, 0o750); err != nil {
+		t.Fatalf("mkdir %q: %v", weirdRelDir, err)
+	}
+	weirdRelPath := filepath.Join(weirdRelDir, "league#%.db")
+	weirdDB, err := openDB(weirdRelPath)
+	if err != nil {
+		t.Fatalf("openDB(%q): %v", weirdRelPath, err)
+	}
+	if err := weirdDB.Close(); err != nil {
+		t.Fatalf("close %q: %v", weirdRelPath, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, weirdRelPath)); err != nil {
+		t.Fatalf("relative special-char db missing on disk: %v", err)
 	}
 }

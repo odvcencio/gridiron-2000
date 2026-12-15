@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -113,21 +114,30 @@ var sqliteSyncMode = "FULL"
 // The pool is capped at one connection: the Store already serializes every
 // access behind its RWMutex, so a second connection would only add lock
 // contention inside SQLite.
-func openDB(path string) (*sql.DB, error) {
-	dsn := (&url.URL{
-		Scheme: "file",
-		Path:   path,
-		RawQuery: strings.Join([]string{
-			"_pragma=journal_mode(WAL)",
-			"_pragma=synchronous(" + sqliteSyncMode + ")",
-			"_pragma=foreign_keys(1)",
-			"_pragma=busy_timeout(5000)",
-			"_pragma=temp_store(MEMORY)",
-			"_pragma=cache_size(-16000)",
-			"_pragma=journal_size_limit(67108864)",
-			"_txlock=immediate",
-		}, "&"),
+// sqliteFileURI builds an RFC 3986 / SQLite file: URI that percent-encodes
+// path characters like '#', '%', and '?' while keeping relative paths
+// authority-free (file:data/league.db?... instead of file://data/league.db?...).
+func sqliteFileURI(path, rawQuery string) string {
+	slashed := filepath.ToSlash(path)
+	return (&url.URL{
+		Scheme:   "file",
+		OmitHost: !strings.HasPrefix(slashed, "/"),
+		Path:     slashed,
+		RawQuery: rawQuery,
 	}).String()
+}
+
+func openDB(path string) (*sql.DB, error) {
+	dsn := sqliteFileURI(path, strings.Join([]string{
+		"_pragma=journal_mode(WAL)",
+		"_pragma=synchronous(" + sqliteSyncMode + ")",
+		"_pragma=foreign_keys(1)",
+		"_pragma=busy_timeout(5000)",
+		"_pragma=temp_store(MEMORY)",
+		"_pragma=cache_size(-16000)",
+		"_pragma=journal_size_limit(67108864)",
+		"_txlock=immediate",
+	}, "&"))
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err

@@ -86,7 +86,7 @@ func PreflightIdentityAliasesFromSQLiteSnapshot(path string, resolver identity.R
 	query.Set("mode", "ro")
 	query.Set("immutable", "1")
 	query.Add("_pragma", "query_only(1)")
-	dsn := (&url.URL{Scheme: "file", Path: path, RawQuery: query.Encode()}).String()
+	dsn := sqliteFileURI(path, query.Encode())
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return IdentityPreflightReport{ConflictCategory: "snapshot_read"}
