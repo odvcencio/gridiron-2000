@@ -44,12 +44,19 @@ func backupSchedulerConfigFromEnv(dataDir string) backupSchedulerConfig {
 	if raw := strings.TrimSpace(os.Getenv("BACKUP_ENABLED")); raw != "" {
 		if parsed, err := strconv.ParseBool(raw); err == nil {
 			enabled = parsed
+		} else {
+			log.Printf("scheduled backups: invalid BACKUP_ENABLED %q: %v (using default %t)", raw, err, enabled)
 		}
 	}
 	keep := defaultBackupKeep
 	if raw := strings.TrimSpace(os.Getenv("BACKUP_KEEP")); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
+		parsed, err := strconv.Atoi(raw)
+		if err == nil && parsed >= 0 {
 			keep = parsed
+		} else if err != nil {
+			log.Printf("scheduled backups: invalid BACKUP_KEEP %q: %v (using default %d)", raw, err, keep)
+		} else {
+			log.Printf("scheduled backups: invalid BACKUP_KEEP %q: must be >= 0 (using default %d)", raw, keep)
 		}
 	}
 	dir := ""

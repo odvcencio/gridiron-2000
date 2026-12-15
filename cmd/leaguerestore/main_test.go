@@ -317,3 +317,52 @@ func TestRunFailsClosedOnMissingArchive(t *testing.T) {
 		t.Fatalf("run code = %d, want 1; stderr: %s", code, stderr.String())
 	}
 }
+
+// TestRunRollsBackLeagueDBWhenLeagueJSONPlacementFails covers the
+// db+config pairing guarantee under --force: the archive carries a
+// league.json, the target already has a league.db, and placing the new
+// league.json fails because target/league.json is an existing directory.
+// The restore must fail without leaving the new league.db behind — the
+// pre-restore league.db contents must be rolled back intact, and no
+// temporary sibling backup may be left behind.
+func TestRunRollsBackLeagueDBWhenLeagueJSONPlacementFails(t *testing.T) {
+	dir := t.TempDir()
+	archive := buildArchiveFile(t, dir, nil)
+	target := filepath.Join(dir, "target")
+	if err := os.MkdirAll(target, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	oldDB := []byte("pre-restore league.db contents")
+	if err := os.WriteFile(filepath.Join(target, "league.db"), oldDB, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(target, "league.json"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--archive", archive, "--target", target, "--force"}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("run code = %d, want 1; stdout: %s; stderr: %s", code, stdout.String(), stderr.String())
+	}
+	got, err := os.ReadFile(filepath.Join(target, "league.db"))
+	if err != nil {
+		t.Fatalf("read rolled-back league.db: %v", err)
+	}
+	if string(got) != string(oldDB) {
+		t.Errorf("league.db after failed league.json placement = %q, want the pre-restore contents %q rolled back", got, oldDB)
+	}
+	info, err := os.Stat(filepath.Join(target, "league.json"))
+	if err != nil || !info.IsDir() {
+		t.Errorf("league.json should still be the pre-existing directory, stat err = %v", err)
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".league.db.backup-") {
+			t.Errorf("temporary league.db backup %q was left behind after rollback", entry.Name())
+		}
+	}
+}

@@ -14,7 +14,7 @@ FROM golang:1.26-bookworm AS builder
 WORKDIR /src
 
 ENV GOPRIVATE=github.com/odvcencio/*,github.com/M31-Labs/*,m31labs.dev/* \
-    GOFLAGS=-mod=mod \
+    GOFLAGS=-mod=readonly \
     CGO_ENABLED=0
 
 COPY go.mod go.sum ./

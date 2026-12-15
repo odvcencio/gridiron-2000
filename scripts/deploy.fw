@@ -4,10 +4,16 @@ package main
 // gridiron-2000 app and the shared statrelay cache. It builds both images
 // from a clean origin/main, pins them by digest, prints a server dry-run
 // diff of private operator manifests, applies only what changes, verifies the result,
-// and rolls back every change it made when a gate fails.
+// rolls back every change it made when a gate fails, and provides a standalone
+// schema-gated rollback command:
 //
-//	GRIDIRON_DEPLOY_MODE=diff  ferrous-wheel run scripts/deploy.fw   # default; no cluster change
-//	GRIDIRON_DEPLOY_MODE=apply ferrous-wheel run scripts/deploy.fw   # change production
+//	GRIDIRON_DEPLOY_MODE=diff  ferrous-wheel run scripts/deploy.fw              # default; no cluster change
+//	GRIDIRON_DEPLOY_MODE=apply ferrous-wheel run scripts/deploy.fw              # release to production
+//	ferrous-wheel run scripts/deploy.fw -- rollback                             # rollback dry-run plan (no cluster change)
+//	ferrous-wheel run scripts/deploy.fw -- rollback --apply                     # execute schema-gated rollback
+//	ferrous-wheel scripts/deploy.fw rollback                                    # direct shorthand: rollback dry-run plan (no cluster change)
+//	ferrous-wheel scripts/deploy.fw rollback --apply                            # direct shorthand: execute schema-gated rollback
+//	GRIDIRON_DEPLOY_MODE=rollback-apply ferrous-wheel run scripts/deploy.fw     # execute schema-gated rollback via env
 //
 // deploy/README.md's "Deploying" section lists every gate and variable. This
 // script never reads a Secret, never touches the league-b namespace, and
@@ -41,7 +47,7 @@ const (
 	relayLocalPort  = "8106"
 	minFreeGiB      = 60
 	rolloutTimeout  = "5m"
-	// The probe runs busybox wget inside the new app pod's network namespace.
+	// The probe runs wget from the pinned nginx image inside the new app pod's network namespace.
 	// Pin the diagnostic image so probe behavior is reproducible.
 	defaultProbeImage = "docker.io/library/nginx@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"
 	// The committed manifests carry these placeholders. The live objects carry
@@ -129,9 +135,10 @@ type object struct {
 	Changed     bool
 	Applied     bool
 	Created     bool
-	Revision    string
-	Image       string
-	RestorePath string
+	Revision       string
+	Image          string
+	RestorePath    string
+	LiveBackupPath string
 }
 
 func (o *object) id() string {
@@ -194,19 +201,291 @@ type deploy struct {
 	Tunnels      []*exec.Cmd
 }
 
+type invocation struct {
+	Mode             string
+	RollbackApply    bool
+	RunDir           string
+	AppRevision      string
+	RelayRevision    string
+	Target           string
+	AckNetworkDiff   bool
+	AckUnknownSchema bool
+}
+
+func normalizeInvocationMode(raw string) (string, bool, bool) {
+	switch strings.TrimSpace(raw) {
+	case "diff":
+		return "diff", false, true
+	case "apply":
+		return "apply", false, true
+	case "rollback":
+		return "rollback", false, true
+	case "rollback-apply":
+		return "rollback", true, true
+	case "help", "-h", "--help":
+		return "help", false, true
+	default:
+		return "", false, false
+	}
+}
+
+func parsePositiveRevision(flagName string, raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", errors.New(flagName + " requires a positive integer revision")
+	}
+	rev, err := strconv.Atoi(trimmed)
+	if err != nil || rev <= 0 || strconv.Itoa(rev) != trimmed {
+		return "", fmt.Errorf("%s must be a positive integer, got %q", flagName, raw)
+	}
+	return trimmed, nil
+}
+
+func parseInvocation(args []string, getenv func(string) string) (invocation, error) {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
+		return invocation{Mode: "help", Target: "all"}, nil
+	}
+	var posMode string
+	var posRaw string
+	var posApply bool
+	rest := args
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		m, app, ok := normalizeInvocationMode(args[0])
+		if !ok {
+			return invocation{}, fmt.Errorf("unknown mode %q; expected diff, apply, rollback, rollback-apply, or help", args[0])
+		}
+		posMode = m
+		posRaw = args[0]
+		posApply = app
+		rest = args[1:]
+	}
+	envRaw := strings.TrimSpace(getenv("GRIDIRON_DEPLOY_MODE"))
+	var envMode string
+	var envApply bool
+	if envRaw != "" {
+		m, app, ok := normalizeInvocationMode(envRaw)
+		if !ok || m == "help" {
+			return invocation{}, errors.New("GRIDIRON_DEPLOY_MODE must be diff, apply, rollback, or rollback-apply, not " + envRaw)
+		}
+		envMode = m
+		envApply = app
+	}
+	if posMode != "" && envMode != "" && posMode != envMode {
+		return invocation{}, fmt.Errorf("conflicting modes: CLI %q vs GRIDIRON_DEPLOY_MODE=%q", posRaw, envRaw)
+	}
+	mode := "diff"
+	if posMode != "" {
+		mode = posMode
+	} else if envMode != "" {
+		mode = envMode
+	}
+	if mode == "diff" || mode == "apply" {
+		if len(rest) == 1 && (rest[0] == "-h" || rest[0] == "--help") {
+			return invocation{Mode: "help", Target: "all"}, nil
+		}
+		if len(rest) > 0 {
+			return invocation{}, fmt.Errorf("%s mode does not accept extra arguments: %s", mode, strings.Join(rest, " "))
+		}
+		return invocation{Mode: mode, Target: "all"}, nil
+	}
+
+	envRollbackApply := getenv("GRIDIRON_DEPLOY_ROLLBACK_APPLY") == "1" || envApply
+	inv := invocation{
+		Mode:             "rollback",
+		RollbackApply:    posApply || envRollbackApply,
+		RunDir:           strings.TrimSpace(getenv("GRIDIRON_DEPLOY_ROLLBACK_RUN_DIR")),
+		AppRevision:      strings.TrimSpace(getenv("GRIDIRON_DEPLOY_ROLLBACK_APP_REVISION")),
+		RelayRevision:    strings.TrimSpace(getenv("GRIDIRON_DEPLOY_ROLLBACK_RELAY_REVISION")),
+		Target:           strings.TrimSpace(getenv("GRIDIRON_DEPLOY_ROLLBACK_TARGET")),
+		AckNetworkDiff:   getenv("GRIDIRON_DEPLOY_ACK_NETWORK_DIFF") == "1",
+		AckUnknownSchema: getenv("GRIDIRON_DEPLOY_ACK_UNKNOWN_SCHEMA") == "1",
+	}
+	if inv.Target == "" {
+		inv.Target = "all"
+	}
+
+	sawApply := false
+	sawDryRun := false
+	for i := 0; i < len(rest); i++ {
+		arg := rest[i]
+		name := arg
+		val := ""
+		hasEq := false
+		if eq := strings.IndexByte(arg, '='); eq >= 0 {
+			name = arg[:eq]
+			val = arg[eq+1:]
+			hasEq = true
+		}
+		takeVal := func() (string, error) {
+			if hasEq {
+				if strings.TrimSpace(val) == "" {
+					return "", errors.New(name + " requires a non-empty value")
+				}
+				return val, nil
+			}
+			if i+1 >= len(rest) {
+				return "", errors.New(name + " requires a value")
+			}
+			i++
+			if strings.TrimSpace(rest[i]) == "" {
+				return "", errors.New(name + " requires a non-empty value")
+			}
+			return rest[i], nil
+		}
+		switch name {
+		case "-h", "--help":
+			return invocation{Mode: "help", Target: "all"}, nil
+		case "--apply":
+			if hasEq {
+				return invocation{}, errors.New("--apply does not take a value")
+			}
+			sawApply = true
+			inv.RollbackApply = true
+		case "--dry-run":
+			if hasEq {
+				return invocation{}, errors.New("--dry-run does not take a value")
+			}
+			sawDryRun = true
+		case "--run-dir":
+			v, err := takeVal()
+			if err != nil {
+				return invocation{}, err
+			}
+			inv.RunDir = strings.TrimSpace(v)
+		case "--app-revision":
+			v, err := takeVal()
+			if err != nil {
+				return invocation{}, err
+			}
+			inv.AppRevision = strings.TrimSpace(v)
+		case "--relay-revision":
+			v, err := takeVal()
+			if err != nil {
+				return invocation{}, err
+			}
+			inv.RelayRevision = strings.TrimSpace(v)
+		case "--target":
+			v, err := takeVal()
+			if err != nil {
+				return invocation{}, err
+			}
+			inv.Target = strings.TrimSpace(v)
+		case "--ack-network-diff":
+			if hasEq {
+				return invocation{}, errors.New("--ack-network-diff does not take a value")
+			}
+			inv.AckNetworkDiff = true
+		case "--ack-unknown-schema":
+			if hasEq {
+				return invocation{}, errors.New("--ack-unknown-schema does not take a value")
+			}
+			inv.AckUnknownSchema = true
+		default:
+			if strings.HasPrefix(arg, "-") {
+				return invocation{}, errors.New("unknown rollback flag " + arg)
+			}
+			return invocation{}, errors.New("unexpected rollback argument " + arg)
+		}
+	}
+
+	if sawDryRun && (sawApply || posApply || envRollbackApply) {
+		return invocation{}, errors.New("cannot combine --dry-run with --apply, rollback-apply, or GRIDIRON_DEPLOY_ROLLBACK_APPLY=1")
+	}
+	if sawDryRun {
+		inv.RollbackApply = false
+	}
+	switch inv.Target {
+	case "all", "app", "relay":
+	default:
+		return invocation{}, fmt.Errorf("rollback target must be all, app, or relay, not %q", inv.Target)
+	}
+	if inv.AppRevision != "" {
+		rev, err := parsePositiveRevision("--app-revision", inv.AppRevision)
+		if err != nil {
+			return invocation{}, err
+		}
+		inv.AppRevision = rev
+	}
+	if inv.RelayRevision != "" {
+		rev, err := parsePositiveRevision("--relay-revision", inv.RelayRevision)
+		if err != nil {
+			return invocation{}, err
+		}
+		inv.RelayRevision = rev
+	}
+	if inv.RunDir != "" && (inv.AppRevision != "" || inv.RelayRevision != "") {
+		return invocation{}, errors.New("cannot combine --run-dir with --app-revision or --relay-revision")
+	}
+	if inv.Target == "app" && inv.RelayRevision != "" {
+		return invocation{}, errors.New("cannot combine --target app with --relay-revision")
+	}
+	if inv.Target == "relay" && inv.AppRevision != "" {
+		return invocation{}, errors.New("cannot combine --target relay with --app-revision")
+	}
+	return inv, nil
+}
+
+func printUsage() {
+	fmt.Println(`Usage:
+  GRIDIRON_DEPLOY_MODE=diff  ferrous-wheel run scripts/deploy.fw
+  GRIDIRON_DEPLOY_MODE=apply ferrous-wheel run scripts/deploy.fw
+  ferrous-wheel run scripts/deploy.fw -- [diff|apply|rollback|rollback-apply|help]
+
+Rollback command (dry-run by default; requires --apply or rollback-apply to mutate cluster):
+  ferrous-wheel run scripts/deploy.fw -- rollback [options]
+  ferrous-wheel scripts/deploy.fw rollback [options]
+  ferrous-wheel scripts/deploy.fw rollback --apply [options]
+
+Rollback options:
+  --apply                    Execute the rollback, run health/relay checks, and write pin/*.yaml
+  --dry-run                  Print the rollback plan without changing the cluster (default)
+  --run-dir PATH             Roll back changes recorded in an apply run directory (default: latest matching apply run)
+  --app-revision REV         Explicit Deployment/gridiron-2000 revision to roll back to
+  --relay-revision REV       Explicit Deployment/statrelay revision to roll back to
+  --target all|app|relay     Limit a run-dir rollback to Deployments or all changed objects (default: all)
+  --ack-network-diff         Required with --apply when rolling back Service, Ingress, or NetworkPolicy objects
+  --ack-unknown-schema       Allow --apply when target or live schema compatibility is unknown (never overrides a known schema upgrade block)
+
+Environment equivalents:
+  GRIDIRON_DEPLOY_MODE=diff|apply|rollback|rollback-apply
+  GRIDIRON_DEPLOY_ROLLBACK_APPLY=1
+  GRIDIRON_DEPLOY_ROLLBACK_RUN_DIR=PATH
+  GRIDIRON_DEPLOY_ROLLBACK_APP_REVISION=REV
+  GRIDIRON_DEPLOY_ROLLBACK_RELAY_REVISION=REV
+  GRIDIRON_DEPLOY_ROLLBACK_TARGET=all|app|relay
+  GRIDIRON_DEPLOY_ACK_NETWORK_DIFF=1
+  GRIDIRON_DEPLOY_ACK_UNKNOWN_SCHEMA=1`)
+}
+
 func main() {
 	started := time.Now()
 	prepareEnvironment()
-	let mode = envOr("GRIDIRON_DEPLOY_MODE", "diff")
-	guard mode == "diff" || mode == "apply" else {
-		fmt.Println("FAILED: GRIDIRON_DEPLOY_MODE must be diff or apply, not " + mode)
+	inv, err := parseInvocation(os.Args[1:], os.Getenv)
+	if err != nil {
+		fmt.Println("FAILED: " + err.Error())
+		fmt.Println("Run `ferrous-wheel run scripts/deploy.fw -- help` for usage.")
 		os.Exit(2)
 	}
-	d := &deploy{Mode: mode, Started: started, ProbeImage: envOr("GRIDIRON_DEPLOY_PROBE_IMAGE", defaultProbeImage)}
+	if inv.Mode == "help" {
+		printUsage()
+		return
+	}
+	deployMode := inv.Mode
+	if inv.Mode == "rollback" && !inv.RollbackApply {
+		deployMode = "rollback-plan"
+	}
+	d := &deploy{Mode: deployMode, Started: started, ProbeImage: envOr("GRIDIRON_DEPLOY_PROBE_IMAGE", defaultProbeImage)}
 	d.Root = d.repoRoot()
 	d.loadOperatorConfig()
 	if os.Getenv("GRIDIRON_DEPLOY_CHECK_CONFIG") == "1" {
 		fmt.Println("Operator configuration valid; no release actions performed")
+		return
+	}
+	if inv.Mode == "rollback" {
+		d.runRollback(inv)
 		return
 	}
 	d.preflight()
@@ -528,9 +807,13 @@ func (d *deploy) preflight() {
 	fmt.Println("  release " + tag)
 }
 
-func (d *deploy) makeRunDir() {
+func stateBaseDir() string {
 	home, _ := os.UserHomeDir()
-	base := envOr("GRIDIRON_DEPLOY_STATE_DIR", filepath.Join(home, ".local", "state", "gridiron-deploy"))
+	return envOr("GRIDIRON_DEPLOY_STATE_DIR", filepath.Join(home, ".local", "state", "gridiron-deploy"))
+}
+
+func (d *deploy) makeRunDir() {
+	base := stateBaseDir()
 	stamp := time.Now().UTC().Format("20060102T150405Z")
 	dir := filepath.Join(base, d.Rel.Tag+"-"+stamp+"-"+d.Mode)
 	for _, sub := range []string{"rendered", "diffs", "live-backup", "restore", "pin"} {
@@ -1230,7 +1513,9 @@ func (d *deploy) saveLive() {
 		guard yml.Code == 0 else {
 			d.fail("kubectl get " + o.id() + ": " + yml.Err)
 		}
-		d.mustWrite(filepath.Join(d.RunDir, "live-backup", base+".yaml"), yml.Out)
+		livePath := filepath.Join(d.RunDir, "live-backup", base+".yaml")
+		d.mustWrite(livePath, yml.Out)
+		o.LiveBackupPath = livePath
 		live := d.kubectlJSON("get", "-f", o.Path, "-o", "json")
 		lastApplied := digString(live, "metadata", "annotations", "kubectl.kubernetes.io/last-applied-configuration")
 		if lastApplied != "" {
@@ -1285,11 +1570,15 @@ func (d *deploy) applyAll() {
 // list before any upstream call, and reaches Tank01 for an allow-listed
 // path.
 func (d *deploy) relayChecks(when string) {
+	d.relayChecksFor(relayRepo+"@"+d.Rel.RelayDigest, when)
+}
+
+func (d *deploy) relayChecksFor(expectedRelayImage string, when string) {
 	step("statrelay checks " + when)
 	d.RelayChecked = true
-	pod := d.readyPod(relayName, relayRepo+"@"+d.Rel.RelayDigest)
+	pod := d.readyPod(relayName, expectedRelayImage)
 	if pod == "" {
-		d.record("statrelay pod", "FAIL", "there is not exactly one ready statrelay pod on the release image")
+		d.record("statrelay pod", "FAIL", "there is not exactly one ready statrelay pod running "+expectedRelayImage)
 		d.failOnCheckFailures("statrelay checks")
 	}
 	tunnel, err := d.startPortForward(pod, relayLocalPort, "8090")
@@ -1404,6 +1693,10 @@ func (d *deploy) checkPublicRoot() {
 }
 
 func (d *deploy) checkPublicHealth() {
+	d.checkPublicHealthFor(d.Rel.Tag)
+}
+
+func (d *deploy) checkPublicHealthFor(expectedTag string) {
 	lastDetail := ""
 	for attempt := 0; attempt < 15; attempt++ {
 		status, _, body, err := httpGet(publicOrigin+"/api/health", 20*time.Second)
@@ -1412,23 +1705,32 @@ func (d *deploy) checkPublicHealth() {
 			if json.Unmarshal(body, &health) == nil {
 				ok, _ := health["ok"].(bool)
 				version := digString(health, "appVersion")
-				if ok && version == d.Rel.Tag {
+				if ok && ((expectedTag != "" && version == expectedTag) || (expectedTag == "" && version != "" && len(health) == 2)) {
 					d.record("public /api/health", "PASS", fmt.Sprintf("ok=true appVersion=%s (%d fields for an anonymous caller)", version, len(health)))
 					return
 				}
-				lastDetail = fmt.Sprintf("ok=%t appVersion=%s", ok, version)
+				lastDetail = fmt.Sprintf("ok=%t appVersion=%s fields=%d", ok, version, len(health))
 			}
 		} else {
 			lastDetail = fmt.Sprintf("status %d, error %v", status, err)
 		}
 		time.Sleep(2 * time.Second)
 	}
-	d.record("public /api/health", "FAIL", "want ok=true and appVersion="+d.Rel.Tag+"; last: "+lastDetail)
+	want := "ok=true and appVersion=" + expectedTag
+	if expectedTag == "" {
+		want = "ok=true, non-empty appVersion, and 2 anonymous fields"
+	}
+	d.record("public /api/health", "FAIL", "want "+want+"; last: "+lastDetail)
 }
 
 // checkAppHealth applies the release health gates to the new pod's full
 // loopback payload, then waits for the startup backup to report.
 func (d *deploy) checkAppHealth(appPod string) {
+	wasListening, _ := d.Baseline["commissionerHQV1Listening"].(bool)
+	d.checkAppHealthFor(appPod, d.Rel.SHA, wasListening, true)
+}
+
+func (d *deploy) checkAppHealthFor(appPod string, expectedSHA string, wasListening bool, checkBaselineSchema bool) {
 	tunnel, err := d.startPortForward(appPod, appLocalPort, "8080")
 	if err != nil {
 		d.record("app loopback health", "FAIL", err.Error())
@@ -1442,19 +1744,31 @@ func (d *deploy) checkAppHealth(appPod string) {
 	}
 	ok, _ := health["ok"].(bool)
 	sha := digString(health, "gitSHA")
-	if ok && sha == d.Rel.SHA {
-		d.record("app loopback health", "PASS", "ok=true gitSHA="+sha)
+	if ok && ((expectedSHA != "" && sha == expectedSHA) || (expectedSHA == "" && sha != "")) {
+		detail := "ok=true gitSHA=" + sha
+		if expectedSHA == "" {
+			detail += " (target OCI revision label unavailable; verified non-empty gitSHA)"
+		}
+		d.record("app loopback health", "PASS", detail)
 	} else {
-		d.record("app loopback health", "FAIL", fmt.Sprintf("ok=%t gitSHA=%s; want ok=true gitSHA=%s", ok, sha, d.Rel.SHA))
+		wantSHA := expectedSHA
+		if wantSHA == "" {
+			wantSHA = "<non-empty>"
+		}
+		d.record("app loopback health", "FAIL", fmt.Sprintf("ok=%t gitSHA=%s; want ok=true gitSHA=%s", ok, sha, wantSHA))
 	}
 	current := schemaOf(health)
-	old := schemaOf(d.Baseline)
 	if current.Known && current.Compatible {
-		note := "the previous image also supports it"
-		if current.Persisted > old.Supported || current.PersistedDB > old.SupportedDB {
-			note = "NEWER than the previous image supports; an image-only undo is not safe"
+		if checkBaselineSchema {
+			old := schemaOf(d.Baseline)
+			note := "the previous image also supports it"
+			if current.Persisted > old.Supported || current.PersistedDB > old.SupportedDB {
+				note = "NEWER than the previous image supports; an image-only undo is not safe"
+			}
+			d.record("state schema", "PASS", current.String()+"; "+note)
+		} else {
+			d.record("state schema", "PASS", current.String())
 		}
-		d.record("state schema", "PASS", current.String()+"; "+note)
 	} else {
 		d.record("state schema", "FAIL", "missing or incompatible: "+current.String())
 	}
@@ -1473,12 +1787,11 @@ func (d *deploy) checkAppHealth(appPod string) {
 	} else {
 		d.record("player pool", "FAIL", fmt.Sprintf("mode=%s players=%d capacity=%d error=%q", mode, int(players), int(capacity), poolErr))
 	}
-	wasListening, _ := d.Baseline["commissionerHQV1Listening"].(bool)
 	listening, _ := health["commissionerHQV1Listening"].(bool)
 	if listening || !wasListening {
 		d.record("Commissioner HQ v1", "PASS", fmt.Sprintf("listening=%t (before: %t)", listening, wasListening))
 	} else {
-		d.record("Commissioner HQ v1", "FAIL", "the provider listened before the release and does not now")
+		d.record("Commissioner HQ v1", "FAIL", "the provider listened before the change and does not now")
 	}
 	d.checkStartupBackup(appPod)
 }
@@ -1658,6 +1971,427 @@ func (d *deploy) undoDeployment(o *object) {
 	d.Notes = append(d.Notes, o.id()+": undo to revision "+o.Revision+" did not finish cleanly; image now "+image)
 }
 
+type rollbackObjectRecord struct {
+	File           string `json:"file"`
+	Kind           string `json:"kind"`
+	Name           string `json:"name"`
+	Namespace      string `json:"namespace"`
+	Stage          int    `json:"stage"`
+	Created        bool   `json:"created"`
+	Revision       string `json:"revision,omitempty"`
+	OldImage       string `json:"oldImage,omitempty"`
+	NewImage       string `json:"newImage,omitempty"`
+	RestorePath    string `json:"restorePath,omitempty"`
+	RenderedPath   string `json:"renderedPath,omitempty"`
+	LiveBackupPath string `json:"liveBackupPath,omitempty"`
+}
+
+func (r rollbackObjectRecord) id() string {
+	return r.Kind + "/" + r.Name
+}
+
+type rollbackRecord struct {
+	Version              int                    `json:"version"`
+	Release              string                 `json:"release"`
+	SourceSHA            string                 `json:"sourceSHA"`
+	RunDir               string                 `json:"runDir"`
+	OldAppImage          string                 `json:"oldAppImage"`
+	NewAppImage          string                 `json:"newAppImage"`
+	OldRelayImage        string                 `json:"oldRelayImage"`
+	NewRelayImage        string                 `json:"newRelayImage"`
+	BaselineSchema       schema                 `json:"baselineSchema"`
+	BaselineHQListening  bool                   `json:"baselineHQListening"`
+	SchemaUpgradeBlocked bool                   `json:"schemaUpgradeBlocked"`
+	Objects              []rollbackObjectRecord `json:"objects"`
+}
+
+var (
+	schemaDetailPattern  = regexp.MustCompile(`logical ([0-9]+)/([0-9]+), database ([0-9]+)/([0-9]+) \(persisted/supported\), compatible=(true|false)`)
+	rollbackUndoPattern  = regexp.MustCompile(`^kubectl -n ([a-z0-9-]+) rollout undo deployment/([a-z0-9-]+) --to-revision=([0-9]+)$`)
+	rollbackDelPattern   = regexp.MustCompile(`^kubectl -n ([a-z0-9-]+) delete ([a-z]+) ([a-z0-9-]+)$`)
+	runTimestampPattern  = regexp.MustCompile(`([0-9]{8}T[0-9]{6}Z)`)
+)
+
+func parseSchemaDetail(detail string) (schema, bool) {
+	upgradeBlocked := strings.Contains(detail, "NEWER than the previous image supports")
+	m := schemaDetailPattern.FindStringSubmatch(detail)
+	if m == nil {
+		return schema{}, upgradeBlocked
+	}
+	persisted, err1 := strconv.Atoi(m[1])
+	supported, err2 := strconv.Atoi(m[2])
+	persistedDB, err3 := strconv.Atoi(m[3])
+	supportedDB, err4 := strconv.Atoi(m[4])
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+		return schema{}, upgradeBlocked
+	}
+	return schema{
+		Persisted:   persisted,
+		Supported:   supported,
+		PersistedDB: persistedDB,
+		SupportedDB: supportedDB,
+		Compatible:  m[5] == "true",
+		Known:       true,
+	}, upgradeBlocked
+}
+
+func runDirTimestamp(name string) string {
+	m := runTimestampPattern.FindStringSubmatch(name)
+	if m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+func sortRunDirNamesDesc(names []string) {
+	sort.Slice(names, func(i int, j int) bool {
+		ti := runDirTimestamp(names[i])
+		tj := runDirTimestamp(names[j])
+		if ti != tj {
+			return ti > tj
+		}
+		return names[i] > names[j]
+	})
+}
+
+func firstGlobMatch(pattern string) string {
+	matches, err := filepath.Glob(pattern)
+	if err != nil || len(matches) == 0 {
+		return ""
+	}
+	sort.Strings(matches)
+	return matches[0]
+}
+
+func (d *deploy) writeRollbackRecord() {
+	if d.Mode != "apply" || d.RunDir == "" {
+		return
+	}
+	newApp := ""
+	newRelay := ""
+	if d.Rel.AppDigest != "" {
+		newApp = appRepo + "@" + d.Rel.AppDigest
+	}
+	if d.Rel.RelayDigest != "" {
+		newRelay = relayRepo + "@" + d.Rel.RelayDigest
+	}
+	var objs []rollbackObjectRecord
+	for _, o := range d.Objects {
+		if !o.Applied {
+			continue
+		}
+		rec := rollbackObjectRecord{
+			File:           o.File,
+			Kind:           o.Kind,
+			Name:           o.Name,
+			Namespace:      o.Namespace,
+			Stage:          o.Stage,
+			Created:        o.Created,
+			Revision:       o.Revision,
+			RestorePath:    o.RestorePath,
+			RenderedPath:   o.Path,
+			LiveBackupPath: o.LiveBackupPath,
+		}
+		if o.Kind == "Deployment" && o.Name == appName {
+			rec.OldImage = o.Image
+			if rec.OldImage == "" {
+				rec.OldImage = d.OldApp
+			}
+			rec.NewImage = newApp
+		}
+		if o.Kind == "Deployment" && o.Name == relayName {
+			rec.OldImage = o.Image
+			if rec.OldImage == "" {
+				rec.OldImage = d.OldRelay
+			}
+			rec.NewImage = newRelay
+		}
+		objs = append(objs, rec)
+	}
+	if len(objs) == 0 {
+		return
+	}
+	wasHQ, _ := d.Baseline["commissionerHQV1Listening"].(bool)
+	upgradeBlocked := false
+	for _, c := range d.Checks {
+		if c.Name == "state schema" {
+			_, blocked := parseSchemaDetail(c.Detail)
+			if blocked {
+				upgradeBlocked = true
+			}
+		}
+	}
+	rec := rollbackRecord{
+		Version:              1,
+		Release:              d.Rel.Tag,
+		SourceSHA:            d.Rel.SHA,
+		RunDir:               d.RunDir,
+		OldAppImage:          d.OldApp,
+		NewAppImage:          newApp,
+		OldRelayImage:        d.OldRelay,
+		NewRelayImage:        newRelay,
+		BaselineSchema:       schemaOf(d.Baseline),
+		BaselineHQListening:  wasHQ,
+		SchemaUpgradeBlocked: upgradeBlocked,
+		Objects:              objs,
+	}
+	raw, err := json.MarshalIndent(rec, "", "  ")
+	if err == nil {
+		if writeErr := writeFile(filepath.Join(d.RunDir, "rollback.json"), string(raw)+"\n"); writeErr != nil {
+			fmt.Println("  warning: could not write rollback.json: " + writeErr.Error())
+		}
+	}
+}
+
+func loadRollbackRecord(runDir string) (*rollbackRecord, error) {
+	rbPath := filepath.Join(runDir, "rollback.json")
+	if raw, err := os.ReadFile(rbPath); err == nil {
+		var rec rollbackRecord
+		if decErr := json.Unmarshal(raw, &rec); decErr != nil {
+			return nil, fmt.Errorf("parse %s: %w", rbPath, decErr)
+		}
+		if rec.Version != 1 {
+			return nil, fmt.Errorf("%s has unsupported version %d", rbPath, rec.Version)
+		}
+		if len(rec.Objects) == 0 {
+			return nil, fmt.Errorf("%s contains no applied objects", rbPath)
+		}
+		if rec.RunDir == "" {
+			rec.RunDir = runDir
+		}
+		return &rec, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read %s: %w", rbPath, err)
+	}
+
+	sumPath := filepath.Join(runDir, "summary.json")
+	raw, err := os.ReadFile(sumPath)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", sumPath, err)
+	}
+	var report summaryFile
+	if err := json.Unmarshal(raw, &report); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", sumPath, err)
+	}
+	if report.Mode != "apply" || report.Outcome != "DEPLOYED" {
+		return nil, fmt.Errorf("%s is mode=%q outcome=%q; only DEPLOYED apply runs can be rolled back automatically", runDir, report.Mode, report.Outcome)
+	}
+	if len(report.Changed) == 0 {
+		return nil, fmt.Errorf("%s recorded no changed objects", runDir)
+	}
+
+	revisions := map[string]string{}
+	createdSet := map[string]bool{}
+	for _, cmd := range report.Rollback {
+		if m := rollbackUndoPattern.FindStringSubmatch(strings.TrimSpace(cmd)); m != nil {
+			revisions["Deployment/"+m[2]] = m[3]
+			continue
+		}
+		if m := rollbackDelPattern.FindStringSubmatch(strings.TrimSpace(cmd)); m != nil {
+			for _, id := range report.Changed {
+				parts := strings.SplitN(id, "/", 2)
+				if len(parts) == 2 && strings.ToLower(parts[0]) == m[2] && parts[1] == m[3] {
+					createdSet[id] = true
+				}
+			}
+		}
+	}
+
+	var objs []rollbackObjectRecord
+	for _, id := range report.Changed {
+		parts := strings.SplitN(id, "/", 2)
+		if len(parts) != 2 {
+			return nil, fmt.Errorf("%s has invalid changed object id %q", sumPath, id)
+		}
+		kind, name := parts[0], parts[1]
+		stage, ok := stageFor(kind, name)
+		if !ok {
+			return nil, fmt.Errorf("%s object %s is outside deploy scope", sumPath, id)
+		}
+		suffix := "-" + strings.ToLower(kind) + "-" + name
+		obj := rollbackObjectRecord{
+			Kind:           kind,
+			Name:           name,
+			Namespace:      namespace,
+			Stage:          stage,
+			Created:        createdSet[id],
+			RenderedPath:   firstGlobMatch(filepath.Join(runDir, "rendered", "*"+suffix+".yaml")),
+			RestorePath:    firstGlobMatch(filepath.Join(runDir, "restore", "*"+suffix+".json")),
+			LiveBackupPath: firstGlobMatch(filepath.Join(runDir, "live-backup", "*"+suffix+".yaml")),
+		}
+		if kind == "Namespace" && name == namespace {
+			obj.Namespace = ""
+		}
+		if kind == "Deployment" {
+			obj.Revision = revisions[id]
+			if obj.Revision == "" {
+				return nil, fmt.Errorf("%s changed %s but has no rollback revision recorded", sumPath, id)
+			}
+			if name == appName {
+				obj.OldImage = report.OldApp
+				obj.NewImage = report.NewApp
+			} else if name == relayName {
+				obj.OldImage = report.OldRelay
+				obj.NewImage = report.NewRelay
+			}
+		}
+		objs = append(objs, obj)
+	}
+	sort.SliceStable(objs, func(i int, j int) bool {
+		ki, kj := objs[i].Stage, objs[j].Stage
+		if ki == 0 {
+			ki = 99
+		}
+		if kj == 0 {
+			kj = 99
+		}
+		return ki < kj
+	})
+
+	rec := &rollbackRecord{
+		Version:       1,
+		Release:       report.Release,
+		SourceSHA:     report.SourceSHA,
+		RunDir:        runDir,
+		OldAppImage:   report.OldApp,
+		NewAppImage:   report.NewApp,
+		OldRelayImage: report.OldRelay,
+		NewRelayImage: report.NewRelay,
+		Objects:       objs,
+	}
+	for _, c := range report.Checks {
+		if c.Name == "state schema" {
+			parsed, blocked := parseSchemaDetail(c.Detail)
+			if blocked {
+				rec.SchemaUpgradeBlocked = true
+			}
+			// Do NOT infer target Supported versions for oldAppImage unless compat holds;
+			// when old image also supports persisted schema, record persisted versions as lower bound only.
+			_ = parsed
+		}
+		if c.Name == "Commissioner HQ v1" && strings.Contains(c.Detail, "(before: true)") {
+			rec.BaselineHQListening = true
+		}
+	}
+	return rec, nil
+}
+
+func lookupSchemaForImage(stateDir string, appImage string) schema {
+	if stateDir == "" || appImage == "" {
+		return schema{}
+	}
+	entries, err := os.ReadDir(stateDir)
+	if err != nil {
+		return schema{}
+	}
+	var dirs []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			dirs = append(dirs, entry.Name())
+		}
+	}
+	sortRunDirNamesDesc(dirs)
+	for _, name := range dirs {
+		runDir := filepath.Join(stateDir, name)
+		if raw, err := os.ReadFile(filepath.Join(runDir, "rollback.json")); err == nil {
+			var rec rollbackRecord
+			if json.Unmarshal(raw, &rec) == nil && rec.OldAppImage == appImage && rec.BaselineSchema.Known {
+				return rec.BaselineSchema
+			}
+		}
+		if raw, err := os.ReadFile(filepath.Join(runDir, "summary.json")); err == nil {
+			var report summaryFile
+			if json.Unmarshal(raw, &report) == nil && report.Mode == "apply" && report.Outcome == "DEPLOYED" && report.NewApp == appImage {
+				for _, c := range report.Checks {
+					if c.Name == "state schema" {
+						s, _ := parseSchemaDetail(c.Detail)
+						if s.Known {
+							return s
+						}
+					}
+				}
+			}
+		}
+	}
+	return schema{}
+}
+
+func findLatestApplyRun(stateDir string, liveApp string, liveRelay string) (string, *rollbackRecord, error) {
+	if stateDir == "" {
+		return "", nil, errors.New("state directory is empty")
+	}
+	entries, err := os.ReadDir(stateDir)
+	if err != nil {
+		return "", nil, fmt.Errorf("read state directory %s: %w", stateDir, err)
+	}
+	var dirs []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			dirs = append(dirs, entry.Name())
+		}
+	}
+	sortRunDirNamesDesc(dirs)
+	for _, name := range dirs {
+		runDir := filepath.Join(stateDir, name)
+		rec, err := loadRollbackRecord(runDir)
+		if err != nil {
+			continue
+		}
+		// Match live images against every Deployment changed in this run.
+		var mismatches []string
+		for _, obj := range rec.Objects {
+			if obj.Kind != "Deployment" {
+				continue
+			}
+			if obj.Name == appName && obj.NewImage != "" && liveApp != obj.NewImage {
+				mismatches = append(mismatches, fmt.Sprintf("gridiron-2000 live=%s deployed=%s", liveApp, obj.NewImage))
+			}
+			if obj.Name == relayName && obj.NewImage != "" && liveRelay != obj.NewImage {
+				mismatches = append(mismatches, fmt.Sprintf("statrelay live=%s deployed=%s", liveRelay, obj.NewImage))
+			}
+		}
+		if len(mismatches) > 0 {
+			return "", nil, fmt.Errorf("latest DEPLOYED apply run %s (%s) does not match live cluster (%s); inspect state dir and pass --run-dir PATH or explicit --app-revision / --relay-revision", name, rec.Release, strings.Join(mismatches, "; "))
+		}
+		return runDir, rec, nil
+	}
+	return "", nil, fmt.Errorf("no completed apply run found in %s; pass --app-revision / --relay-revision explicitly", stateDir)
+}
+
+func evaluateRollbackSchema(live schema, target schema, hasLivePod bool, upgradeBlocked bool, ackUnknown bool) (string, string, bool) {
+	if upgradeBlocked {
+		return "FAIL", "recorded run noted persisted schema is NEWER than target image supports; an image-only rollback is unsafe (roll forward instead)", true
+	}
+	if hasLivePod {
+		if !live.Known {
+			if ackUnknown {
+				return "WARN", "live pod health did not report stateSchema; continuing under --ack-unknown-schema", false
+			}
+			return "FAIL", "live pod health has no stateSchema; pass --ack-unknown-schema after verifying compatibility", true
+		}
+		if !target.Known {
+			if ackUnknown {
+				return "WARN", fmt.Sprintf("live schema %s; target image schema is unknown, continuing under --ack-unknown-schema", live.String()), false
+			}
+			return "FAIL", fmt.Sprintf("live schema %s, but target image schema is unknown in local run history; pass --ack-unknown-schema after verifying compatibility", live.String()), true
+		}
+		if live.Persisted > target.Supported || live.PersistedDB > target.SupportedDB {
+			return "FAIL", fmt.Sprintf("live persisted schema (%s) exceeds target image supported versions (logical <=%d, database <=%d); rollback blocked — roll forward instead", live.String(), target.Supported, target.SupportedDB), true
+		}
+		return "PASS", fmt.Sprintf("live %s fits within target image limits (logical <=%d, database <=%d)", live.String(), target.Supported, target.SupportedDB), false
+	}
+	if target.Known && target.Compatible {
+		return "WARN", fmt.Sprintf("no ready gridiron-2000 pod for live schema check; target image supports logical <=%d, database <=%d per local run history", target.Supported, target.SupportedDB), false
+	}
+	if target.Known {
+		return "FAIL", fmt.Sprintf("no ready gridiron-2000 pod and target image schema record reports compatible=false (%s)", target.String()), true
+	}
+	if ackUnknown {
+		return "WARN", "no ready gridiron-2000 pod and target image schema is unknown; continuing under --ack-unknown-schema", false
+	}
+	return "FAIL", "no ready gridiron-2000 pod and target image schema is unknown; pass --ack-unknown-schema after verifying compatibility", true
+}
+
 type summaryFile struct {
 	Outcome     string   `json:"outcome"`
 	Mode        string   `json:"mode"`
@@ -1759,4 +2493,509 @@ func (d *deploy) summary(outcome string) {
 	if err == nil {
 		writeFile(filepath.Join(d.RunDir, "summary.json"), string(raw)+"\n")
 	}
+	d.writeRollbackRecord()
+}
+
+func (d *deploy) makeRollbackRunDir(apply bool) {
+	base := stateBaseDir()
+	stamp := time.Now().UTC().Format("20060102T150405Z")
+	kind := "plan"
+	if apply {
+		kind = "apply"
+	}
+	dir := filepath.Join(base, "rollback-"+stamp+"-"+kind)
+	for _, sub := range []string{"live-backup", "pin"} {
+		err := os.MkdirAll(filepath.Join(dir, sub), 0700)
+		guard err == nil else {
+			d.fail("create " + dir + ": " + err.Error())
+		}
+	}
+	d.RunDir = dir
+	fmt.Println("  run directory " + dir)
+}
+
+func resolveRunDir(raw string) string {
+	if filepath.IsAbs(raw) {
+		return raw
+	}
+	return filepath.Join(stateBaseDir(), raw)
+}
+
+func (d *deploy) deploymentState(name string) (string, string) {
+	dep := d.kubectlJSON("get", "deployment", name, "-n", namespace, "-o", "json")
+	image := digString(dep, "spec", "template", "spec", "containers", 0, "image")
+	guard image != "" else {
+		d.fail("deployment/" + name + " has no container image")
+	}
+	rev := digString(dep, "metadata", "annotations", "deployment.kubernetes.io/revision")
+	guard rev != "" else {
+		d.fail("deployment/" + name + " has no revision annotation")
+	}
+	return image, rev
+}
+
+func (d *deploy) replicaSetForRevision(deployName string, rev string) (string, error) {
+	list, err := d.tryJSON("get", "rs", "-n", namespace, "-l", "app="+deployName, "-o", "json")
+	if err != nil {
+		return "", err
+	}
+	items, _ := list["items"].([]any)
+	var matches []string
+	var matchedImage string
+	for _, item := range items {
+		if digString(item, "metadata", "annotations", "deployment.kubernetes.io/revision") != rev {
+			continue
+		}
+		rsName := digString(item, "metadata", "name")
+		img := digString(item, "spec", "template", "spec", "containers", 0, "image")
+		matches = append(matches, rsName)
+		matchedImage = img
+	}
+	if len(matches) == 0 {
+		return "", fmt.Errorf("deployment/%s has no ReplicaSet for revision %s", deployName, rev)
+	}
+	if len(matches) > 1 {
+		return "", fmt.Errorf("deployment/%s matched %d ReplicaSets for revision %s (%s)", deployName, len(matches), rev, strings.Join(matches, ", "))
+	}
+	if matchedImage == "" {
+		return "", fmt.Errorf("ReplicaSet %s (revision %s) has no container image", matches[0], rev)
+	}
+	return matchedImage, nil
+}
+
+func (d *deploy) imageReleaseLabels(ref string) (string, string) {
+	if ref == "" {
+		return "", ""
+	}
+	res := capture(d.Root, time.Minute, "docker", "buildx", "imagetools", "inspect", ref, "--format", "{{json .Image}}")
+	if res.Code != 0 {
+		return "", ""
+	}
+	var image map[string]any
+	if json.Unmarshal([]byte(res.Out), &image) != nil {
+		return "", ""
+	}
+	tag := digString(image, "config", "Labels", "org.opencontainers.image.version")
+	sha := digString(image, "config", "Labels", "org.opencontainers.image.revision")
+	return tag, sha
+}
+
+func extractDigest(imageRef string) string {
+	idx := strings.LastIndex(imageRef, "@")
+	if idx < 0 {
+		return ""
+	}
+	digest := imageRef[idx+1:]
+	if digestPattern.MatchString(digest) {
+		return digest
+	}
+	return ""
+}
+
+func (d *deploy) writeRollbackPin(manifest string, pattern *regexp.Regexp, digest string, want int) {
+	raw, err := os.ReadFile(filepath.Join(manifestDir, manifest))
+	guard err == nil else {
+		d.fail("read " + filepath.Join(manifestDir, manifest) + ": " + err.Error())
+	}
+	pinned := d.pinDigest(manifest, string(raw), pattern, digest, want)
+	d.mustWrite(filepath.Join(d.RunDir, "pin", manifest), pinned)
+}
+
+func (d *deploy) verifyRollback(finalAppImage string, finalRelayImage string, targetTag string, targetSHA string, wasHQListening bool) {
+	step("Verify the rollback")
+	appPod := d.readyPod(appName, finalAppImage)
+	if appPod == "" {
+		d.record("app pod", "FAIL", "there is not exactly one ready gridiron-2000 pod running "+finalAppImage)
+		d.failOnCheckFailures("rollback verification")
+	}
+	d.checkPublicRoot()
+	d.checkPublicHealthFor(targetTag)
+	d.checkAppHealthFor(appPod, targetSHA, wasHQListening, false)
+	d.relayProbe(appPod)
+	if !d.RelayChecked {
+		d.relayChecksFor(finalRelayImage, "in the final rollback verification")
+	}
+	d.failOnCheckFailures("rollback verification")
+}
+
+func (d *deploy) rollbackSummary(outcome string, sourceDesc string, targets []rollbackObjectRecord, finalAppImage string, finalRelayImage string, rollForward []string, pinnedFiles []string) {
+	step("Summary: " + outcome)
+	var b strings.Builder
+	line := func(text string) {
+		b.WriteString(text + "\n")
+	}
+	line("outcome:   " + outcome)
+	if d.Rel.Tag != "" || d.Rel.SHA != "" {
+		line("release:   " + d.Rel.Tag + " (source " + d.Rel.SHA + ")")
+	}
+	line("source:    " + sourceDesc)
+	line("run dir:   " + d.RunDir)
+	line("elapsed:   " + time.Since(d.Started).Round(time.Second).String())
+	line("app:       " + d.OldApp + " -> " + finalAppImage)
+	line("statrelay: " + d.OldRelay + " -> " + finalRelayImage)
+	var changed []string
+	line("targets:")
+	for _, t := range targets {
+		action := "restore"
+		if t.Created {
+			action = "delete"
+		} else if t.Kind == "Deployment" {
+			action = "undo -> rev " + t.Revision + " (" + t.OldImage + ")"
+		}
+		changed = append(changed, t.id())
+		line(fmt.Sprintf("  %-24s %s", t.id(), action))
+	}
+	if len(d.Checks) > 0 {
+		line("checks:")
+		for _, c := range d.Checks {
+			line(fmt.Sprintf("  %-4s %s: %s", c.Status, c.Name, c.Detail))
+		}
+	}
+	if len(d.Notes) > 0 {
+		line("notes:")
+		for _, note := range d.Notes {
+			line("  " + note)
+		}
+	}
+	if len(rollForward) > 0 {
+		line("roll-forward commands (pre-rollback revisions recorded by this run):")
+		for _, cmd := range rollForward {
+			line("  " + cmd)
+		}
+	}
+	if len(pinnedFiles) > 0 {
+		line("follow-up: retain the rolled-back digests in the private operator manifest directory:")
+		line("  copy files from " + filepath.Join(d.RunDir, "pin") + " to " + manifestDir + "; never commit operator manifests")
+	}
+	fmt.Print(b.String())
+	if d.RunDir == "" {
+		return
+	}
+	if err := writeFile(filepath.Join(d.RunDir, "summary.txt"), b.String()); err != nil {
+		fmt.Println("  warning: could not write summary.txt: " + err.Error())
+	}
+	report := summaryFile{
+		Outcome:     outcome,
+		Mode:        d.Mode,
+		Release:     d.Rel.Tag,
+		SourceSHA:   d.Rel.SHA,
+		OldApp:      d.OldApp,
+		NewApp:      finalAppImage,
+		OldRelay:    d.OldRelay,
+		NewRelay:    finalRelayImage,
+		Changed:     changed,
+		Checks:      d.Checks,
+		Notes:       d.Notes,
+		Rollback:    rollForward,
+		RunDir:      d.RunDir,
+		ElapsedSecs: int64(time.Since(d.Started) / time.Second),
+	}
+	raw, err := json.MarshalIndent(report, "", "  ")
+	if err == nil {
+		writeFile(filepath.Join(d.RunDir, "summary.json"), string(raw)+"\n")
+	}
+}
+
+func (d *deploy) runRollback(inv invocation) {
+	modeLabel := "rollback plan (dry-run)"
+	if inv.RollbackApply {
+		modeLabel = "rollback apply"
+	}
+	step("Prepare " + modeLabel)
+	d.makeRollbackRunDir(inv.RollbackApply)
+
+	liveAppImage, liveAppRev := d.deploymentState(appName)
+	liveRelayImage, liveRelayRev := d.deploymentState(relayName)
+	d.OldApp = liveAppImage
+	d.OldRelay = liveRelayImage
+	fmt.Println("  live gridiron-2000: revision " + liveAppRev + " (" + liveAppImage + ")")
+	fmt.Println("  live statrelay:     revision " + liveRelayRev + " (" + liveRelayImage + ")")
+
+	var rec *rollbackRecord
+	var sourceDesc string
+	var targets []rollbackObjectRecord
+
+	if inv.AppRevision != "" || inv.RelayRevision != "" {
+		sourceDesc = "explicit revision flags"
+		if inv.AppRevision != "" {
+			targets = append(targets, rollbackObjectRecord{
+				File:      "deployment.yaml",
+				Kind:      "Deployment",
+				Name:      appName,
+				Namespace: namespace,
+				Stage:     5,
+				Revision:  inv.AppRevision,
+				NewImage:  liveAppImage,
+			})
+		}
+		if inv.RelayRevision != "" {
+			targets = append(targets, rollbackObjectRecord{
+				File:      "statrelay.yaml",
+				Kind:      "Deployment",
+				Name:      relayName,
+				Namespace: namespace,
+				Stage:     4,
+				Revision:  inv.RelayRevision,
+				NewImage:  liveRelayImage,
+			})
+		}
+	} else {
+		runDir := ""
+		if inv.RunDir != "" {
+			resolved := resolveRunDir(inv.RunDir)
+			abs, err := filepath.EvalSymlinks(resolved)
+			guard err == nil else {
+				d.fail("resolve --run-dir " + inv.RunDir + ": " + err.Error())
+			}
+			d.rejectPublicOperatorPath(abs)
+			loaded, loadErr := loadRollbackRecord(abs)
+			guard loadErr == nil else {
+				d.fail("load rollback record from " + abs + ": " + loadErr.Error())
+			}
+			runDir = abs
+			rec = loaded
+			sourceDesc = "run dir " + abs + " (" + rec.Release + ")"
+		} else {
+			foundDir, loaded, findErr := findLatestApplyRun(stateBaseDir(), liveAppImage, liveRelayImage)
+			guard findErr == nil else {
+				d.fail(findErr.Error())
+			}
+			runDir = foundDir
+			rec = loaded
+			sourceDesc = "latest apply run " + filepath.Base(foundDir) + " (" + rec.Release + ")"
+		}
+		for i := len(rec.Objects) - 1; i >= 0; i-- {
+			obj := rec.Objects[i]
+			switch inv.Target {
+			case "app":
+				if obj.Kind == "Deployment" && obj.Name == appName {
+					targets = append(targets, obj)
+				}
+			case "relay":
+				if obj.Kind == "Deployment" && obj.Name == relayName {
+					targets = append(targets, obj)
+				}
+			default:
+				targets = append(targets, obj)
+			}
+		}
+		guard len(targets) > 0 else {
+			d.fail("run " + filepath.Base(runDir) + " recorded no objects matching --target " + inv.Target)
+		}
+	}
+
+	step("Validate target ReplicaSets and digests")
+	var netObjects []string
+	var appTarget *rollbackObjectRecord
+	var relayTarget *rollbackObjectRecord
+	for i := range targets {
+		t := &targets[i]
+		if t.Kind == "Service" || t.Kind == "Ingress" || t.Kind == "NetworkPolicy" {
+			netObjects = append(netObjects, t.id())
+		}
+		if t.Kind != "Deployment" {
+			if t.Created {
+				guard t.RenderedPath != "" else {
+					d.fail(t.id() + " was created in that run, but no rendered manifest path is available to delete")
+				}
+				_, statErr := os.Stat(t.RenderedPath)
+				guard statErr == nil else {
+					d.fail("missing rendered manifest for delete " + t.id() + ": " + t.RenderedPath)
+				}
+			} else {
+				guard t.RestorePath != "" else {
+					d.fail(t.id() + " has no saved restore/*.json; restore it manually from live-backup/")
+				}
+				_, statErr := os.Stat(t.RestorePath)
+				guard statErr == nil else {
+					d.fail("missing restore manifest for " + t.id() + ": " + t.RestorePath)
+				}
+			}
+			continue
+		}
+		rsImage, err := d.replicaSetForRevision(t.Name, t.Revision)
+		guard err == nil else {
+			d.fail(err.Error())
+		}
+		expectedPrefix := relayRepo + "@"
+		if t.Name == appName {
+			expectedPrefix = appRepo + "@"
+		}
+		guard pinnedImagePattern.MatchString(rsImage) && strings.HasPrefix(rsImage, expectedPrefix) else {
+			d.fail(fmt.Sprintf("%s revision %s uses image %q, which is not a digest-pinned %s image", t.id(), t.Revision, rsImage, expectedPrefix))
+		}
+		if t.OldImage != "" && rsImage != t.OldImage {
+			d.fail(fmt.Sprintf("%s revision %s currently runs %s, expected recorded %s", t.id(), t.Revision, rsImage, t.OldImage))
+		}
+		t.OldImage = rsImage
+		if t.Name == appName {
+			appTarget = t
+		} else if t.Name == relayName {
+			relayTarget = t
+		}
+		fmt.Printf("  %s -> revision %s (%s)\n", t.id(), t.Revision, t.OldImage)
+	}
+
+	finalAppImage := liveAppImage
+	if appTarget != nil {
+		finalAppImage = appTarget.OldImage
+	}
+	finalRelayImage := liveRelayImage
+	if relayTarget != nil {
+		finalRelayImage = relayTarget.OldImage
+	}
+
+	var wasHQListening bool
+	if appTarget != nil {
+		step("Rollback schema compatibility gate")
+		targetSchema := lookupSchemaForImage(stateBaseDir(), finalAppImage)
+		if !targetSchema.Known && rec != nil && rec.BaselineSchema.Known {
+			targetSchema = rec.BaselineSchema
+		}
+		livePod := d.readyPod(appName, liveAppImage)
+		var liveSchema schema
+		hasLivePod := false
+		if livePod != "" {
+			health, healthErr := d.loopbackHealth(livePod)
+			if healthErr == nil {
+				hasLivePod = true
+				liveSchema = schemaOf(health)
+				wasHQListening, _ = health["commissionerHQV1Listening"].(bool)
+			}
+		}
+		upgradeBlocked := rec != nil && rec.SchemaUpgradeBlocked
+		status, detail, fatal := evaluateRollbackSchema(liveSchema, targetSchema, hasLivePod, upgradeBlocked, inv.AckUnknownSchema)
+		d.record("rollback schema gate", status, detail)
+		if fatal {
+			d.fail(detail)
+		}
+	}
+
+	if len(netObjects) > 0 {
+		msg := "rolling back routing or network objects: " + strings.Join(netObjects, ", ")
+		if !inv.RollbackApply {
+			d.Notes = append(d.Notes, msg+"; executing requires --ack-network-diff (GRIDIRON_DEPLOY_ACK_NETWORK_DIFF=1)")
+			fmt.Println("  NOTE: " + msg + "; executing requires --ack-network-diff")
+		} else if !inv.AckNetworkDiff {
+			d.fail(msg + "; pass --ack-network-diff or set GRIDIRON_DEPLOY_ACK_NETWORK_DIFF=1 to apply")
+		}
+	}
+
+	step("Rollback plan (" + sourceDesc + ")")
+	for _, t := range targets {
+		if t.Created {
+			fmt.Printf("  delete  %s via %s\n", t.id(), t.RenderedPath)
+			fmt.Printf("    kubectl delete -f %s --ignore-not-found --wait=true\n", t.RenderedPath)
+		} else if t.Kind == "Deployment" {
+			curRev := liveRelayRev
+			curImg := liveRelayImage
+			if t.Name == appName {
+				curRev = liveAppRev
+				curImg = liveAppImage
+			}
+			fmt.Printf("  undo    %s: rev %s (%s) -> rev %s (%s)\n", t.id(), curRev, curImg, t.Revision, t.OldImage)
+			fmt.Printf("    kubectl -n %s rollout undo deployment/%s --to-revision=%s\n", namespace, t.Name, t.Revision)
+		} else {
+			fmt.Printf("  restore %s via %s\n", t.id(), t.RestorePath)
+			fmt.Printf("    kubectl apply -f %s\n", t.RestorePath)
+		}
+	}
+
+	if !inv.RollbackApply {
+		fmt.Println("\n  dry-run complete: no cluster objects changed")
+		fmt.Println("  to apply this rollback:")
+		fmt.Println("    ferrous-wheel run scripts/deploy.fw -- rollback --apply")
+		d.rollbackSummary("PLANNED (rollback dry-run: no cluster change)", sourceDesc, targets, finalAppImage, finalRelayImage, nil, nil)
+		return
+	}
+
+	// Mark rolled back before mutating so verification failure never triggers nested undo.
+	d.RolledBack = true
+	targetTag, targetSHA := d.imageReleaseLabels(finalAppImage)
+	d.Rel = release{
+		SHA:         targetSHA,
+		Tag:         targetTag,
+		AppDigest:   extractDigest(finalAppImage),
+		RelayDigest: extractDigest(finalRelayImage),
+	}
+
+	step("Save pre-rollback live state")
+	for _, t := range targets {
+		yml := capture(d.Root, time.Minute, "kubectl", "get", strings.ToLower(t.Kind), t.Name, "-n", namespace, "-o", "yaml")
+		if t.Kind == "Namespace" {
+			yml = capture(d.Root, time.Minute, "kubectl", "get", "namespace", t.Name, "-o", "yaml")
+		}
+		guard yml.Code == 0 else {
+			d.fail("save pre-rollback " + t.id() + ": " + yml.Err)
+		}
+		backupFile := filepath.Join(d.RunDir, "live-backup", strings.ToLower(t.Kind)+"-"+t.Name+".yaml")
+		d.mustWrite(backupFile, yml.Out)
+		fmt.Println("  saved " + t.id() + " -> " + backupFile)
+	}
+
+	step("Execute rollback (reverse stage order)")
+	var rollForward []string
+	var pinnedFiles []string
+	for _, t := range targets {
+		if t.Created {
+			fmt.Println("\n  delete " + t.id())
+			res := capture(d.Root, 3*time.Minute, "kubectl", "delete", "-f", t.RenderedPath, "--ignore-not-found", "--wait=true")
+			fmt.Print(indent(res.Out))
+			guard res.Code == 0 else {
+				d.fail("kubectl delete " + t.id() + ": " + res.Err)
+			}
+			d.Notes = append(d.Notes, t.id()+": deleted created object")
+			continue
+		}
+		if t.Kind == "Deployment" {
+			curRev := liveRelayRev
+			curImg := liveRelayImage
+			if t.Name == appName {
+				curRev = liveAppRev
+				curImg = liveAppImage
+			}
+			if curRev == t.Revision && curImg == t.OldImage {
+				msg := t.id() + ": already at revision " + t.Revision + " (" + t.OldImage + ")"
+				fmt.Println("\n  " + msg)
+				d.Notes = append(d.Notes, msg)
+				continue
+			}
+			rollForward = append(rollForward, "kubectl -n "+namespace+" rollout undo deployment/"+t.Name+" --to-revision="+curRev)
+			rollForward = append(rollForward, "kubectl -n "+namespace+" rollout status deployment/"+t.Name+" --timeout="+rolloutTimeout)
+			fmt.Printf("\n  undo %s to revision %s (%s)\n", t.id(), t.Revision, t.OldImage)
+			res := capture(d.Root, 2*time.Minute, "kubectl", "rollout", "undo", "deployment/"+t.Name, "-n", namespace, "--to-revision="+t.Revision)
+			fmt.Print(indent(res.Out))
+			guard res.Code == 0 else {
+				d.fail("kubectl rollout undo " + t.id() + ": " + res.Err)
+			}
+			statusErr := stream(d.Root, 7*time.Minute, "kubectl", "rollout", "status", "deployment/"+t.Name, "-n", namespace, "--timeout="+rolloutTimeout)
+			guard statusErr == nil else {
+				d.fail("rollout of rolled-back " + t.id() + " did not complete")
+			}
+			afterImg, afterRev := d.deploymentState(t.Name)
+			guard afterImg == t.OldImage else {
+				d.fail(fmt.Sprintf("%s rolled back to %s (rev %s), want %s", t.id(), afterImg, afterRev, t.OldImage))
+			}
+			d.Notes = append(d.Notes, fmt.Sprintf("%s: rolled back rev %s -> rev %s (%s)", t.id(), curRev, afterRev, afterImg))
+			if t.Name == appName {
+				d.writeRollbackPin("deployment.yaml", appImagePattern, extractDigest(t.OldImage), 2)
+				pinnedFiles = append(pinnedFiles, "deployment.yaml")
+			} else if t.Name == relayName {
+				d.writeRollbackPin("statrelay.yaml", relayImagePattern, extractDigest(t.OldImage), 1)
+				pinnedFiles = append(pinnedFiles, "statrelay.yaml")
+				d.relayChecksFor(finalRelayImage, "after the statrelay rollback")
+			}
+			continue
+		}
+		fmt.Println("\n  restore " + t.id())
+		res := capture(d.Root, 2*time.Minute, "kubectl", "apply", "-f", t.RestorePath)
+		fmt.Print(indent(res.Out))
+		guard res.Code == 0 else {
+			d.fail("kubectl apply " + t.RestorePath + ": " + res.Err)
+		}
+		d.Notes = append(d.Notes, t.id()+": restored previous configuration")
+	}
+
+	d.verifyRollback(finalAppImage, finalRelayImage, targetTag, targetSHA, wasHQListening)
+	d.rollbackSummary("ROLLED BACK", sourceDesc, targets, finalAppImage, finalRelayImage, rollForward, pinnedFiles)
 }

@@ -92,6 +92,42 @@ func TestSetupTokenGuardIdleReMint(t *testing.T) {
 	}
 }
 
+func TestSetupTokenGuardUnclaimedExpiry(t *testing.T) {
+	var printed []string
+	now, advance := newTestClock(time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))
+	guard, err := newSetupTokenGuard(60*time.Minute, now, func(token string) { printed = append(printed, token) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(printed) != 1 {
+		t.Fatalf("printed %d tokens at mint, want 1", len(printed))
+	}
+	first := printed[0]
+
+	// Let the unclaimed boot token idle past the timeout: it must expire
+	// and re-mint even though nobody ever claimed it.
+	advance(61 * time.Minute)
+	_, ok, already := guard.Claim(first)
+	if ok || already {
+		t.Fatalf("claiming the expired unclaimed token: ok=%v already=%v, want both false", ok, already)
+	}
+	if len(printed) != 2 {
+		t.Fatalf("printed %d tokens, want 2 (initial mint + unclaimed-expiry re-mint)", len(printed))
+	}
+	if printed[1] == first {
+		t.Fatal("the re-minted token must differ from the expired original")
+	}
+
+	// The fresh token can be claimed.
+	epoch, ok, already := guard.Claim(printed[1])
+	if !ok || already || epoch == "" {
+		t.Fatalf("claiming the re-minted token: ok=%v already=%v epoch=%q, want ok=true already=false non-empty epoch", ok, already, epoch)
+	}
+	if !guard.Authorized(epoch) {
+		t.Fatal("the newly claimed epoch must be authorized")
+	}
+}
+
 func TestSetupTokenGuardTouchResetsIdleClock(t *testing.T) {
 	var printed []string
 	now, advance := newTestClock(time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC))

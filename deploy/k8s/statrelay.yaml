@@ -44,6 +44,7 @@ spec:
       labels:
         app: statrelay
     spec:
+      automountServiceAccountToken: false
       imagePullSecrets:
         - name: regcred
       securityContext:
@@ -51,6 +52,8 @@ spec:
         runAsUser: 65532
         runAsGroup: 65532
         fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: statrelay
           # Pinned by digest, ops-drift hardening 2026-09-23 (was :latest

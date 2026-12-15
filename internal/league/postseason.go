@@ -503,7 +503,10 @@ func (s *Store) SetPlayoffPreview(preview PlayoffState, actor string, at time.Ti
 			return fmt.Errorf("a published playoff bracket cannot be replaced without an explicit correction")
 		}
 		if status == PlayoffStatusPreview && current.PreviewID == preview.PreviewID {
-			return nil
+			if reflect.DeepEqual(current.Config, preview.Config) && reflect.DeepEqual(current.Seeds, preview.Seeds) && reflect.DeepEqual(current.Matchups, preview.Matchups) && reflect.DeepEqual(current.BestOfWorst, preview.BestOfWorst) && reflect.DeepEqual(current.Provenance, preview.Provenance) {
+				return nil
+			}
+			return fmt.Errorf("playoff preview %q already exists with different bracket content", preview.PreviewID)
 		}
 	}
 	previous := cloneState(s.state)

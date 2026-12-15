@@ -245,7 +245,7 @@ func databaseHasStateRows(db *sql.DB) (bool, error) {
 		"notify_prefs", "notify_pref_owners", "badge_claims", "avatar_refs",
 		"announcements", "lineups", "lineup_weeks", "lineup_teams", "transactions",
 		"waiver_claims", "waiver_receipts", "trade_offers", "roster_zones", "roster_zone_teams", "schedule",
-		"playoffs", "locker_posts",
+		"playoffs", "locker_posts", "commissioner_events",
 	} {
 		var present int
 		query := `SELECT 1 FROM "` + table + `" LIMIT 1`
@@ -529,8 +529,9 @@ func compareImportedState(decoded, stored PersistedState) error {
 	if string(wantJSON) == string(gotJSON) {
 		return nil
 	}
-	return fmt.Errorf("the imported state does not match the state file; the file is unchanged\n from file: %s\n from database: %s",
-		wantJSON, gotJSON)
+	wantSum := sha256.Sum256(wantJSON)
+	gotSum := sha256.Sum256(gotJSON)
+	return fmt.Errorf("the imported state does not match the state file; the file is unchanged (file bytes=%d sha256=%s, database bytes=%d sha256=%s)", len(wantJSON), hex.EncodeToString(wantSum[:6]), len(gotJSON), hex.EncodeToString(gotSum[:6]))
 }
 
 // backupVacuumHook is backupSnapshotToBak's test-only interception point;

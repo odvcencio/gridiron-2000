@@ -31,6 +31,9 @@ services:
       context: ../..
       dockerfile: Dockerfile
     restart: unless-stopped
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     env_file:
       - .env
     environment:
@@ -48,7 +51,7 @@ services:
     depends_on:
       - app
     ports:
-      - "${LOCALHOST_PORT:-8080}:80"
+      - "127.0.0.1:${LOCALHOST_PORT:-8080}:80"
     volumes:
       - ./Caddyfile.localhost:/etc/caddy/Caddyfile:ro
     networks:
@@ -61,8 +64,8 @@ services:
     restart: unless-stopped
     depends_on:
       - app
-    env_file:
-      - .env
+    environment:
+      DOMAIN: "${DOMAIN}"
     ports:
       - "80:80"
       - "443:443"
@@ -84,6 +87,9 @@ services:
       dockerfile: deploy/statrelay.Dockerfile
     profiles: ["relay"]
     restart: unless-stopped
+    read_only: true
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     env_file:
       - .env
     volumes:

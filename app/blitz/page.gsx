@@ -148,7 +148,7 @@ func BlitzPoolRow(props BlitzPoolRowProps) Node {
 				<button class="draft-button" type="submit">Add</button>
 			</If>
 			<If cond={props.Open == false}>
-				<button class="draft-button" type="button" disabled="disabled">Locked</button>
+				<button class="draft-button" title="Locked after kickoff" aria-label={"Locked: " + props.Player.name + " game has kicked off"} type="button" disabled="disabled">Locked</button>
 			</If>
 		</form>
 	</article>

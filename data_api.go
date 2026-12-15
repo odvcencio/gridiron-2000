@@ -35,13 +35,14 @@ func mountOwnedDataAPI(app *server.App, signalFeed *wire.Service, stats *opensta
 		writeDataJSON(writer, http.StatusOK, signalFeed.Status())
 	})))
 	app.Mount("GET /api/wire/events", leagueOnly(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Cache-Control", "no-store")
 		limit := queryInt(request, "limit", 50)
 		events := signalFeed.Recent(limit, request.URL.Query().Get("category"))
 		status := signalFeed.Status()
 		if len(events) > 0 {
 			etag := fmt.Sprintf("\"wire-%s-%d\"", events[0].ID, status.RelevantSignals)
 			writer.Header().Set("ETag", etag)
-			if request.Header.Get("If-None-Match") == etag {
+			if ifNoneMatchHasWeak(request.Header.Get("If-None-Match"), etag) {
 				writer.WriteHeader(http.StatusNotModified)
 				return
 			}

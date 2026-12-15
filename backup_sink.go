@@ -128,13 +128,18 @@ func copyFileAtomic(srcPath, destPath string) error {
 // own package comment on backupSink.Copy).
 func backupSinksFromEnv() []backupSink {
 	var sinks []backupSink
-	if dir := strings.TrimSpace(os.Getenv("BACKUP_OFFHOST_DIR")); dir != "" {
-		keep := defaultBackupOffhostKeep
-		if raw := strings.TrimSpace(os.Getenv("BACKUP_OFFHOST_KEEP")); raw != "" {
-			if parsed, err := strconv.Atoi(raw); err == nil && parsed >= 0 {
-				keep = parsed
-			}
+	keep := defaultBackupOffhostKeep
+	if raw := strings.TrimSpace(os.Getenv("BACKUP_OFFHOST_KEEP")); raw != "" {
+		parsed, err := strconv.Atoi(raw)
+		if err == nil && parsed >= 0 {
+			keep = parsed
+		} else if err != nil {
+			log.Printf("backup: invalid BACKUP_OFFHOST_KEEP %q: %v (using default %d)", raw, err, keep)
+		} else {
+			log.Printf("backup: invalid BACKUP_OFFHOST_KEEP %q: must be >= 0 (using default %d)", raw, keep)
 		}
+	}
+	if dir := strings.TrimSpace(os.Getenv("BACKUP_OFFHOST_DIR")); dir != "" {
 		sinks = append(sinks, &directoryBackupSink{dir: dir, keep: keep})
 	}
 	bucket := strings.TrimSpace(os.Getenv("BACKUP_GCS_BUCKET"))

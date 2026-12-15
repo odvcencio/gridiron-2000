@@ -1,0 +1,382 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func envLookup(m map[string]string) func(string) string {
+	return func(k string) string {
+		if m == nil {
+			return ""
+		}
+		return m[k]
+	}
+}
+
+func TestParseInvocation(t *testing.T) {
+	tests := []struct {
+		name      string
+		args      []string
+		env       map[string]string
+		want      invocation
+		wantError string
+	}{
+		{
+			name: "default diff",
+			want: invocation{Mode: "diff", Target: "all"},
+		},
+		{
+			name: "env diff",
+			env:  map[string]string{"GRIDIRON_DEPLOY_MODE": "diff"},
+			want: invocation{Mode: "diff", Target: "all"},
+		},
+		{
+			name: "env apply",
+			env:  map[string]string{"GRIDIRON_DEPLOY_MODE": "apply"},
+			want: invocation{Mode: "apply", Target: "all"},
+		},
+		{
+			name: "env rollback dry run default",
+			env:  map[string]string{"GRIDIRON_DEPLOY_MODE": "rollback"},
+			want: invocation{Mode: "rollback", RollbackApply: false, Target: "all"},
+		},
+		{
+			name: "env rollback apply",
+			env:  map[string]string{"GRIDIRON_DEPLOY_MODE": "rollback-apply"},
+			want: invocation{Mode: "rollback", RollbackApply: true, Target: "all"},
+		},
+		{
+			name: "positional diff",
+			args: []string{"diff"},
+			want: invocation{Mode: "diff", Target: "all"},
+		},
+		{
+			name: "positional apply",
+			args: []string{"apply"},
+			want: invocation{Mode: "apply", Target: "all"},
+		},
+		{
+			name: "positional rollback defaults dry-run",
+			args: []string{"rollback"},
+			want: invocation{Mode: "rollback", RollbackApply: false, Target: "all"},
+		},
+		{
+			name: "positional rollback apply with options",
+			args: []string{"rollback", "--apply", "--run-dir", "/tmp/run-1", "--target=app", "--ack-network-diff", "--ack-unknown-schema"},
+			want: invocation{
+				Mode:             "rollback",
+				RollbackApply:    true,
+				RunDir:           "/tmp/run-1",
+				Target:           "app",
+				AckNetworkDiff:   true,
+				AckUnknownSchema: true,
+			},
+		},
+		{
+			name: "explicit revisions dry-run",
+			args: []string{"rollback", "--dry-run", "--app-revision", "183", "--relay-revision=11"},
+			want: invocation{
+				Mode:          "rollback",
+				RollbackApply: false,
+				AppRevision:   "183",
+				RelayRevision: "11",
+				Target:        "all",
+			},
+		},
+		{
+			name: "help flag",
+			args: []string{"--help"},
+			want: invocation{Mode: "help", Target: "all"},
+		},
+		{
+			name:      "apply plus dry-run conflict",
+			args:      []string{"rollback", "--apply", "--dry-run"},
+			wantError: "cannot combine --dry-run",
+		},
+		{
+			name:      "env rollback-apply plus dry-run conflict",
+			args:      []string{"rollback", "--dry-run"},
+			env:       map[string]string{"GRIDIRON_DEPLOY_MODE": "rollback-apply"},
+			wantError: "cannot combine --dry-run",
+		},
+		{
+			name:      "cli vs env mode conflict",
+			args:      []string{"rollback"},
+			env:       map[string]string{"GRIDIRON_DEPLOY_MODE": "apply"},
+			wantError: "conflicting modes",
+		},
+		{
+			name:      "run-dir plus app-revision conflict",
+			args:      []string{"rollback", "--run-dir", "/tmp/run-1", "--app-revision", "183"},
+			wantError: "cannot combine --run-dir",
+		},
+		{
+			name:      "target app plus relay-revision conflict",
+			args:      []string{"rollback", "--target", "app", "--relay-revision", "11"},
+			wantError: "cannot combine --target app",
+		},
+		{
+			name:      "target relay plus app-revision conflict",
+			args:      []string{"rollback", "--target", "relay", "--app-revision", "183"},
+			wantError: "cannot combine --target relay",
+		},
+		{
+			name:      "zero revision rejected",
+			args:      []string{"rollback", "--app-revision", "0"},
+			wantError: "positive integer",
+		},
+		{
+			name:      "non-numeric revision rejected",
+			args:      []string{"rollback", "--relay-revision", "abc"},
+			wantError: "positive integer",
+		},
+		{
+			name:      "unknown flag rejected",
+			args:      []string{"rollback", "--bogus"},
+			wantError: "unknown rollback flag",
+		},
+		{
+			name:      "extra arg to diff rejected",
+			args:      []string{"diff", "--apply"},
+			wantError: "does not accept extra arguments",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseInvocation(tc.args, envLookup(tc.env))
+			if tc.wantError != "" {
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil (inv=%+v)", tc.wantError, got)
+				}
+				if !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("expected error containing %q, got %q", tc.wantError, err.Error())
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("got %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseSchemaDetail(t *testing.T) {
+	s, blocked := parseSchemaDetail("logical 12/12, database 12/12 (persisted/supported), compatible=true; the previous image also supports it")
+	if !s.Known || blocked || s.Persisted != 12 || s.Supported != 12 || s.PersistedDB != 12 || s.SupportedDB != 12 || !s.Compatible {
+		t.Fatalf("unexpected compatible parse result: s=%+v blocked=%t", s, blocked)
+	}
+
+	s2, blocked2 := parseSchemaDetail("logical 13/13, database 12/12 (persisted/supported), compatible=true; NEWER than the previous image supports; an image-only undo is not safe")
+	if !s2.Known || !blocked2 || s2.Persisted != 13 || s2.Supported != 13 {
+		t.Fatalf("unexpected upgrade-blocked parse result: s=%+v blocked=%t", s2, blocked2)
+	}
+
+	s3, blocked3 := parseSchemaDetail("not a schema line")
+	if s3.Known || blocked3 {
+		t.Fatalf("expected unknown/unblocked parse result, got s=%+v blocked=%t", s3, blocked3)
+	}
+}
+
+func TestEvaluateRollbackSchema(t *testing.T) {
+	live12 := schema{Persisted: 12, Supported: 12, PersistedDB: 12, SupportedDB: 12, Compatible: true, Known: true}
+	live13 := schema{Persisted: 13, Supported: 13, PersistedDB: 12, SupportedDB: 12, Compatible: true, Known: true}
+	target12 := schema{Persisted: 12, Supported: 12, PersistedDB: 12, SupportedDB: 12, Compatible: true, Known: true}
+
+	tests := []struct {
+		name           string
+		live           schema
+		target         schema
+		hasLivePod     bool
+		upgradeBlocked bool
+		ackUnknown     bool
+		wantStatus     string
+		wantFatal      bool
+	}{
+		{
+			name:       "compatible live and target",
+			live:       live12,
+			target:     target12,
+			hasLivePod: true,
+			wantStatus: "PASS",
+			wantFatal:  false,
+		},
+		{
+			name:       "incompatible persisted schema hard fails even with ackUnknown",
+			live:       live13,
+			target:     target12,
+			hasLivePod: true,
+			ackUnknown: true,
+			wantStatus: "FAIL",
+			wantFatal:  true,
+		},
+		{
+			name:           "upgradeBlocked flag hard fails even without live pod or with ackUnknown",
+			target:         target12,
+			hasLivePod:     false,
+			upgradeBlocked: true,
+			ackUnknown:     true,
+			wantStatus:     "FAIL",
+			wantFatal:      true,
+		},
+		{
+			name:       "unknown target schema fails without ack",
+			live:       live12,
+			hasLivePod: true,
+			wantStatus: "FAIL",
+			wantFatal:  true,
+		},
+		{
+			name:       "unknown target schema warns with ack",
+			live:       live12,
+			hasLivePod: true,
+			ackUnknown: true,
+			wantStatus: "WARN",
+			wantFatal:  false,
+		},
+		{
+			name:       "crashlooping pod allowed when target schema is known compatible",
+			target:     target12,
+			hasLivePod: false,
+			wantStatus: "WARN",
+			wantFatal:  false,
+		},
+		{
+			name:       "crashlooping pod fails when target schema unknown and no ack",
+			hasLivePod: false,
+			wantStatus: "FAIL",
+			wantFatal:  true,
+		},
+		{
+			name:       "crashlooping pod warns when target schema unknown with ack",
+			hasLivePod: false,
+			ackUnknown: true,
+			wantStatus: "WARN",
+			wantFatal:  false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			status, _, fatal := evaluateRollbackSchema(tc.live, tc.target, tc.hasLivePod, tc.upgradeBlocked, tc.ackUnknown)
+			if status != tc.wantStatus || fatal != tc.wantFatal {
+				t.Fatalf("got (status=%q, fatal=%t), want (status=%q, fatal=%t)", status, fatal, tc.wantStatus, tc.wantFatal)
+			}
+		})
+	}
+}
+
+func TestLoadRollbackRecordAndDiscovery(t *testing.T) {
+	tmp := t.TempDir()
+	oldApp := "harbor.draco.quest/orchard/gridiron-2000@sha256:" + strings.Repeat("1", 64)
+	newApp := "harbor.draco.quest/orchard/gridiron-2000@sha256:" + strings.Repeat("2", 64)
+	latestApp := "harbor.draco.quest/orchard/gridiron-2000@sha256:" + strings.Repeat("3", 64)
+	oldRelay := "harbor.draco.quest/orchard/gridiron-2000-statrelay@sha256:" + strings.Repeat("a", 64)
+	newRelay := "harbor.draco.quest/orchard/gridiron-2000-statrelay@sha256:" + strings.Repeat("b", 64)
+
+	// Older legacy apply run (summary.json only) that deployed newApp with schema 12/12.
+	legacyDir := filepath.Join(tmp, "release-2026.12.07-e0731de-20261207T013753Z-apply")
+	if err := os.MkdirAll(filepath.Join(legacyDir, "restore"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "restore", "01-configmap-gridiron-2000-hq-v1-registry.json"), []byte(`{"kind":"ConfigMap"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacySummary := summaryFile{
+		Outcome:   "DEPLOYED",
+		Mode:      "apply",
+		Release:   "release-2026.12.07-e0731de",
+		SourceSHA: strings.Repeat("e", 40),
+		OldApp:    oldApp,
+		NewApp:    newApp,
+		OldRelay:  oldRelay,
+		NewRelay:  oldRelay,
+		Changed:   []string{"ConfigMap/gridiron-2000-hq-v1-registry", "Deployment/gridiron-2000"},
+		Checks: []check{
+			{Name: "state schema", Status: "PASS", Detail: "logical 12/12, database 12/12 (persisted/supported), compatible=true; the previous image also supports it"},
+			{Name: "Commissioner HQ v1", Status: "PASS", Detail: "listening=true (before: true)"},
+		},
+		Rollback: []string{
+			"kubectl -n gridiron rollout undo deployment/gridiron-2000 --to-revision=182",
+			"kubectl -n gridiron rollout status deployment/gridiron-2000 --timeout=5m",
+		},
+		RunDir: legacyDir,
+	}
+	rawLegacy, _ := json.Marshal(legacySummary)
+	if err := os.WriteFile(filepath.Join(legacyDir, "summary.json"), rawLegacy, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	loadedLegacy, err := loadRollbackRecord(legacyDir)
+	if err != nil {
+		t.Fatalf("loadRollbackRecord legacy: %v", err)
+	}
+	if len(loadedLegacy.Objects) != 2 || loadedLegacy.Objects[0].Kind != "ConfigMap" || loadedLegacy.Objects[0].RestorePath == "" {
+		t.Fatalf("unexpected legacy objects: %+v", loadedLegacy.Objects)
+	}
+	if loadedLegacy.Objects[1].Kind != "Deployment" || loadedLegacy.Objects[1].Revision != "182" || loadedLegacy.Objects[1].OldImage != oldApp {
+		t.Fatalf("unexpected legacy deployment object: %+v", loadedLegacy.Objects[1])
+	}
+	if !loadedLegacy.BaselineHQListening || loadedLegacy.SchemaUpgradeBlocked {
+		t.Fatalf("unexpected legacy baseline flags: %+v", loadedLegacy)
+	}
+
+	// Newer diff dir should be ignored by findLatestApplyRun.
+	diffDir := filepath.Join(tmp, "release-2026.12.14-zzzzzzz-20261214T160800Z-diff")
+	if err := os.MkdirAll(diffDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	rawDiff, _ := json.Marshal(summaryFile{Outcome: "PLANNED (diff mode: no cluster change)", Mode: "diff", Changed: []string{"Deployment/gridiron-2000"}})
+	if err := os.WriteFile(filepath.Join(diffDir, "summary.json"), rawDiff, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Newer apply run with structured rollback.json (even though "0000000" sorts before "e0731de", timestamp 20261214T160524Z is newest).
+	latestDir := filepath.Join(tmp, "release-2026.12.14-0000000-20261214T160524Z-apply")
+	if err := os.MkdirAll(latestDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	rbRec := rollbackRecord{
+		Version:             1,
+		Release:             "release-2026.12.14-0000000",
+		SourceSHA:           strings.Repeat("a", 40),
+		RunDir:              latestDir,
+		OldAppImage:         newApp,
+		NewAppImage:         latestApp,
+		OldRelayImage:       oldRelay,
+		NewRelayImage:       newRelay,
+		BaselineSchema:      schema{Persisted: 12, Supported: 12, PersistedDB: 12, SupportedDB: 12, Compatible: true, Known: true},
+		BaselineHQListening: true,
+		Objects: []rollbackObjectRecord{
+			{Kind: "Deployment", Name: "statrelay", Namespace: "gridiron", Stage: 4, Revision: "11", OldImage: oldRelay, NewImage: newRelay},
+			{Kind: "Deployment", Name: "gridiron-2000", Namespace: "gridiron", Stage: 5, Revision: "183", OldImage: newApp, NewImage: latestApp},
+			{Kind: "NetworkPolicy", Name: "statrelay-network-policy", Namespace: "gridiron", Stage: 7, Created: true, RenderedPath: "/tmp/np.yaml"},
+		},
+	}
+	rawRB, _ := json.Marshal(rbRec)
+	if err := os.WriteFile(filepath.Join(latestDir, "rollback.json"), rawRB, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	foundDir, foundRec, err := findLatestApplyRun(tmp, latestApp, newRelay)
+	if err != nil {
+		t.Fatalf("findLatestApplyRun match: %v", err)
+	}
+	if foundDir != latestDir || foundRec.Release != "release-2026.12.14-0000000" {
+		t.Fatalf("unexpected found run: dir=%s rec=%+v", foundDir, foundRec)
+	}
+
+	if _, _, mismatchErr := findLatestApplyRun(tmp, oldApp, newRelay); mismatchErr == nil || !strings.Contains(mismatchErr.Error(), "does not match live cluster") {
+		t.Fatalf("expected live cluster mismatch error, got %v", mismatchErr)
+	}
+
+	lookedUp := lookupSchemaForImage(tmp, newApp)
+	if !lookedUp.Known || lookedUp.Supported != 12 || lookedUp.SupportedDB != 12 {
+		t.Fatalf("expected lookupSchemaForImage to find 12/12 for newApp, got %+v", lookedUp)
+	}
+}

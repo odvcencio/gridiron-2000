@@ -498,6 +498,9 @@ func (p *Poller) Tick(ctx context.Context) {
 		go func(game Game, tank01ID string, tier boxFetchTier) {
 			defer wg.Done()
 			defer func() { <-sem }()
+			if !p.budgetRemaining(now) {
+				return
+			}
 			// loopguard.Tick: recover() only protects its own goroutine's
 			// call stack, so Run's wrapping of Tick cannot catch a panic
 			// spawned in here — this per-game fetch needs its own guard,

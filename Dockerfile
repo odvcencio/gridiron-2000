@@ -27,7 +27,7 @@ WORKDIR /src
 # repositories, so GOPRIVATE only needs to skip the module proxy/sumdb for
 # them; go.sum already pins every checksum, so no sumdb network call happens.
 ENV GOPRIVATE=github.com/odvcencio/*,github.com/M31-Labs/*,m31labs.dev/* \
-    GOFLAGS=-mod=mod \
+    GOFLAGS=-mod=readonly \
     CGO_ENABLED=0
 
 COPY go.mod go.sum ./

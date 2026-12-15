@@ -32,6 +32,10 @@ func main() {
 	}
 
 	relay := NewRelay(host, apiKey, dataDir, &http.Client{Timeout: 30 * time.Second}, time.Now)
+	// Optional caller authentication: when STATRELAY_AUTH_TOKEN is unset
+	// (existing deployments), relay.authToken stays empty and no bearer
+	// token is required; when set, ServeHTTP requires it (see relay.go).
+	relay.authToken = strings.TrimSpace(os.Getenv("STATRELAY_AUTH_TOKEN"))
 	profile := statrelayProfileFromEnv()
 	profileDailyBudget, profileScoreboardTTL := statrelayProfileDefaults(profile)
 	dailyBudget := envInt("STATRELAY_DAILY_BUDGET", profileDailyBudget)
@@ -74,8 +78,13 @@ func main() {
 	relay.enforceDiskBudget()
 
 	server := &http.Server{
-		Addr:    addr,
-		Handler: relay,
+		Addr:              addr,
+		Handler:           relay,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      65 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16,
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

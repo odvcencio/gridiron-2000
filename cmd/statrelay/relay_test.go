@@ -401,6 +401,95 @@ func TestHealthz(t *testing.T) {
 	}
 }
 
+// TestReorderedQueryParamsShareCacheEntry covers query canonicalization:
+// ?b=2&a=1 and ?a=1&b=2 are the same request once url.Values.Encode sorts
+// the keys, so the second reordered request must be a cache hit (one
+// upstream call total), not a second fetch. An unparsable query string is
+// rejected with 400 before any upstream call.
+func TestReorderedQueryParamsShareCacheEntry(t *testing.T) {
+	upstream := newStubUpstream(`{"statusCode":200,"body":[]}`)
+	server := upstream.server()
+	defer server.Close()
+	relay, _ := relayForTest(t, server, t.TempDir(), "test-key")
+
+	first := doGet(t, relay, "/getNFLADP?b=2&a=1")
+	second := doGet(t, relay, "/getNFLADP?a=1&b=2")
+	if first.Code != http.StatusOK || second.Code != http.StatusOK {
+		t.Fatalf("status codes: %d, %d", first.Code, second.Code)
+	}
+	if got := upstream.count(); got != 1 {
+		t.Fatalf("upstream hits = %d, want 1 (reordered query params must share one cache entry)", got)
+	}
+
+	badReq := httptest.NewRequest(http.MethodGet, "/getNFLADP", nil)
+	badReq.URL.RawQuery = "a=%zz"
+	badRec := httptest.NewRecorder()
+	relay.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid query status = %d, want 400", badRec.Code)
+	}
+	if got := upstream.count(); got != 1 {
+		t.Fatalf("upstream hits after invalid query = %d, want still 1", got)
+	}
+}
+
+// TestAuthTokenEnforcement covers the optional STATRELAY_AUTH_TOKEN check:
+// with a token configured, relayed paths reject missing and wrong bearer
+// tokens with 401 (Cache-Control: no-store) without touching upstream,
+// accept the correct bearer token, and keep /healthz open for k8s probes.
+func TestAuthTokenEnforcement(t *testing.T) {
+	upstream := newStubUpstream(`{"statusCode":200,"body":[]}`)
+	server := upstream.server()
+	defer server.Close()
+	relay, _ := relayForTest(t, server, t.TempDir(), "test-key")
+	// relay.authToken is what main.go sets from STATRELAY_AUTH_TOKEN.
+	relay.authToken = "secret-token"
+
+	getWithAuth := func(path, authorization string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+		rec := httptest.NewRecorder()
+		relay.ServeHTTP(rec, req)
+		return rec
+	}
+
+	for _, tc := range []struct {
+		name string
+		auth string
+	}{
+		{"missing", ""},
+		{"wrong token", "Bearer wrong-token"},
+		{"no bearer prefix", "secret-token"},
+	} {
+		rec := getWithAuth("/getNFLTeams", tc.auth)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s bearer token: status = %d, want 401", tc.name, rec.Code)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s bearer token: Cache-Control = %q, want no-store", tc.name, got)
+		}
+	}
+	if got := upstream.count(); got != 0 {
+		t.Fatalf("upstream hits after rejected requests = %d, want 0", got)
+	}
+
+	if rec := getWithAuth("/getNFLTeams", "Bearer secret-token"); rec.Code != http.StatusOK {
+		t.Fatalf("valid bearer token: status = %d, want 200", rec.Code)
+	}
+	if got := upstream.count(); got != 1 {
+		t.Fatalf("upstream hits after valid request = %d, want 1", got)
+	}
+	if seen, _ := upstream.headers.Load().(http.Header); seen.Get("Authorization") != "" {
+		t.Errorf("caller's Authorization header must not reach upstream, got %q", seen.Get("Authorization"))
+	}
+
+	if rec := getWithAuth("/healthz", ""); rec.Code != http.StatusOK {
+		t.Fatalf("healthz without a token: status = %d, want 200 (probes stay unauthenticated)", rec.Code)
+	}
+}
+
 // TestTTLTableAssignsExpectedBuckets pins the TTL table's documented
 // default values (boxLiveTTL/scoreboardTTL at their package defaults, no
 // env override) so a future edit that silently changes a cadence fails

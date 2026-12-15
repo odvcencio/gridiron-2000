@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -283,12 +284,20 @@ func (e *upstreamStatusError) Error() string {
 
 // Relay forwards GET requests to the Tank01 RapidAPI upstream, injecting
 // its own credentials and caching every response by path+query. It never
-// reads or forwards any header an incoming request carries — the caller's
-// own x-rapidapi-key (if any) is ignored, matching the design: the relay,
-// not its callers, holds the real key.
+// forwards any header an incoming request carries — the caller's own
+// x-rapidapi-key (if any) is ignored, matching the design: the relay,
+// not its callers, holds the real key. The one header it does read is
+// Authorization, and only for its own optional bearer-token check
+// (authToken below); it is never forwarded upstream.
 type Relay struct {
-	host       string
-	apiKey     string
+	host   string
+	apiKey string
+	// authToken is STATRELAY_AUTH_TOKEN (main.go): when non-empty,
+	// ServeHTTP requires callers to present it as a Bearer token. Empty
+	// means no caller authentication, preserving the behavior existing
+	// deployments rely on. main.go sets it after NewRelay; tests set it
+	// directly (relay.authToken = "...").
+	authToken  string
 	upstream   string // scheme+host, e.g. "https://tank01....p.rapidapi.com"
 	dataDir    string
 	httpClient *http.Client
@@ -344,6 +353,16 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
 		return
 	}
+	// /healthz stays unauthenticated (k8s probes); every relayed path
+	// requires the configured bearer token when one is set.
+	if r.authToken != "" {
+		provided, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+		if !ok || subtle.ConstantTimeCompare([]byte(provided), []byte(r.authToken)) != 1 {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "statrelay: unauthorized", http.StatusUnauthorized)
+			return
+		}
+	}
 	if req.Method != http.MethodGet {
 		http.Error(w, "statrelay: only GET is relayed", http.StatusMethodNotAllowed)
 		return
@@ -354,9 +373,23 @@ func (r *Relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	key := req.URL.Path
+	// Canonicalize the query string so reordered parameters (e.g.
+	// ?b=2&a=1 vs ?a=1&b=2) share one cache entry; url.Values.Encode
+	// emits keys in deterministic sorted order. The canonical form is
+	// used for both the cache key and, via fetchUpstream's key, the
+	// upstream URL.
+	canonicalQuery := ""
 	if req.URL.RawQuery != "" {
-		key += "?" + req.URL.RawQuery
+		vals, err := url.ParseQuery(req.URL.RawQuery)
+		if err != nil {
+			http.Error(w, "statrelay: invalid query string", http.StatusBadRequest)
+			return
+		}
+		canonicalQuery = vals.Encode()
+	}
+	key := req.URL.Path
+	if canonicalQuery != "" {
+		key += "?" + canonicalQuery
 	}
 
 	now := r.now()
@@ -611,7 +644,7 @@ func (r *Relay) fetchSingleflight(ctx context.Context, key string) (cacheEntry, 
 }
 
 // fetchUpstream performs the actual RapidAPI request for key (path+query,
-// verbatim from the incoming request) and builds the cache entry to store.
+// canonicalized by ServeHTTP) and builds the cache entry to store.
 // It reads no header from the incoming request — the relay's own apiKey
 // and host are the only credentials ever sent upstream.
 func (r *Relay) fetchUpstream(ctx context.Context, key string) (cacheEntry, error) {

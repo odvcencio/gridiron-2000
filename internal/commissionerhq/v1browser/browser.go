@@ -252,8 +252,22 @@ func (handler *Handler) takeRetry(identity, connectionKey string) (time.Duration
 	key := identity + "\x00" + connectionKey
 	handler.limiterMu.Lock()
 	defer handler.limiterMu.Unlock()
-	entries := handler.limiter[key]
 	cutoff := now.Add(-handler.retryWindow)
+	if len(handler.limiter) > 256 {
+		for key, stamps := range handler.limiter {
+			expired := true
+			for _, at := range stamps {
+				if !at.Before(cutoff) {
+					expired = false
+					break
+				}
+			}
+			if expired {
+				delete(handler.limiter, key)
+			}
+		}
+	}
+	entries := handler.limiter[key]
 	kept := entries[:0]
 	for _, at := range entries {
 		if !at.Before(cutoff) {

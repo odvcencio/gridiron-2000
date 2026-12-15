@@ -11,7 +11,7 @@ type TeamMarkProps struct {
 component TeamMark(props: TeamMarkProps) {
 	return <span class={"team-mark tone-" + props.Tone} aria-hidden="true">
 		<If cond={props.HasAvatarImage}>
-			<img class="avatar-mark__photo" src={props.AvatarImageURL} alt={props.Name} loading="lazy" />
+			<img class="avatar-mark__photo" src={props.AvatarImageURL} alt="" loading="lazy" />
 		</If>
 		<If cond={props.HasAvatarImage == false}>
 			{props.Abbreviation}

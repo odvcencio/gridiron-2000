@@ -149,7 +149,7 @@ func PrimaryNavigation(props PrimaryNavigationProps) Node {
 					</Link>
 				</If>
 				<If cond={props.HasSeat == false && props.Commissioner == false && (props.SeatsOpen == false || props.CanClaimSeat == false)}>
-					<div class="navigation-link navigation-link--disabled" aria-disabled="true" title="Team terminal">
+					<div class="navigation-link navigation-link--disabled" aria-disabled="true" title="Team terminal — needs a franchise seat" aria-label="Team terminal — needs a franchise seat">
 						<span class="navigation-link__row">
 							<span class="navigation-link__index mono">05</span>
 							Team terminal
@@ -164,7 +164,7 @@ func PrimaryNavigation(props PrimaryNavigationProps) Node {
 					</Link>
 				</If>
 				<If cond={props.HasSeat == false && props.Commissioner == false}>
-					<div class="navigation-link navigation-link--disabled" aria-disabled="true" title="Big Board">
+					<div class="navigation-link navigation-link--disabled" aria-disabled="true" title="Big Board — needs a franchise seat" aria-label="Big Board — needs a franchise seat">
 						<span class="navigation-link__row">
 							<span class="navigation-link__index mono">06</span>
 							Big Board

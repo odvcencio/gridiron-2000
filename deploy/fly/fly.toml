@@ -48,6 +48,13 @@ primary_region = "iad"
   auto_start_machines = true
   min_machines_running = 1
 
+[[http_service.checks]]
+  interval = "15s"
+  timeout = "5s"
+  grace_period = "10s"
+  method = "get"
+  path = "/api/health"
+
 [[vm]]
   size = "shared-cpu-1x"
   memory = "512mb"

@@ -303,7 +303,7 @@ func pre1HealthMap(health BlitzPre1Health) map[string]any {
 func blitzGameForTeam(games []BlitzGame, team string) (BlitzGame, bool) {
 	team = strings.ToUpper(strings.TrimSpace(team))
 	for _, game := range games {
-		if game.Away == team || game.Home == team {
+		if strings.ToUpper(strings.TrimSpace(game.Away)) == team || strings.ToUpper(strings.TrimSpace(game.Home)) == team {
 			return game, true
 		}
 	}
@@ -542,10 +542,13 @@ func (s *Service) BlitzRemove(r *http.Request, slate, playerID string) error {
 	if !found {
 		return fmt.Errorf("that player is not in your entry")
 	}
-	if player, ok := s.pool().byID[playerID]; ok {
-		if game, hasGame := blitzGameForTeam(slateGames, player.NFLTeam); hasGame && blitzGameLocked(game, now) {
-			return fmt.Errorf("that player's game has already kicked off")
-		}
+	player, ok := s.pool().byID[playerID]
+	if !ok {
+		return fmt.Errorf("that player's game has already kicked off")
+	}
+	game, hasGame := blitzGameForTeam(slateGames, player.NFLTeam)
+	if !hasGame || blitzGameLocked(game, now) {
+		return fmt.Errorf("that player's game has already kicked off")
 	}
 	updated := make([]string, 0, len(entry.Players))
 	for _, existing := range entry.Players {

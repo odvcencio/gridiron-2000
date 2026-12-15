@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -113,16 +114,20 @@ var sqliteSyncMode = "FULL"
 // access behind its RWMutex, so a second connection would only add lock
 // contention inside SQLite.
 func openDB(path string) (*sql.DB, error) {
-	dsn := "file:" + path + "?" + strings.Join([]string{
-		"_pragma=journal_mode(WAL)",
-		"_pragma=synchronous(" + sqliteSyncMode + ")",
-		"_pragma=foreign_keys(1)",
-		"_pragma=busy_timeout(5000)",
-		"_pragma=temp_store(MEMORY)",
-		"_pragma=cache_size(-16000)",
-		"_pragma=journal_size_limit(67108864)",
-		"_txlock=immediate",
-	}, "&")
+	dsn := (&url.URL{
+		Scheme: "file",
+		Path:   path,
+		RawQuery: strings.Join([]string{
+			"_pragma=journal_mode(WAL)",
+			"_pragma=synchronous(" + sqliteSyncMode + ")",
+			"_pragma=foreign_keys(1)",
+			"_pragma=busy_timeout(5000)",
+			"_pragma=temp_store(MEMORY)",
+			"_pragma=cache_size(-16000)",
+			"_pragma=journal_size_limit(67108864)",
+			"_txlock=immediate",
+		}, "&"),
+	}).String()
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err

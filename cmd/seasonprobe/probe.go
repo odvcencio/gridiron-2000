@@ -53,7 +53,7 @@ type ProbeConfig struct {
 	// attaches to the release receipt.
 	CaptureDir string
 	// HTTPClient is the client every HTTP call in this package uses; nil
-	// defaults to http.DefaultClient. Tests inject one pointed at an
+	// defaults to a client with a 30s timeout. Tests inject one pointed at an
 	// httptest.Server.
 	HTTPClient *http.Client
 	// Now is the clock capture filenames use; nil defaults to time.Now.
@@ -91,7 +91,7 @@ func Run(ctx context.Context, cfg ProbeConfig) ([]Result, error) {
 		cfg.PreseasonWeek = "1"
 	}
 	if cfg.HTTPClient == nil {
-		cfg.HTTPClient = http.DefaultClient
+		cfg.HTTPClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

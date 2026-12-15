@@ -22,19 +22,33 @@ type inviteLinkStore interface {
 	ConsumeInviteLink(token, consumedEmail string, now time.Time) (bool, error)
 }
 
+// inviteConsumeRateLimiter is the seam the GET confirmation page needs:
+// a per-client-IP admission check (gosx's ratelimit.Keyed limiter
+// satisfies it). It is variadic on inviteConsumeGetHandler so existing
+// direct callers that pass no limiter keep working while
+// registerInviteConsumeRoutes always passes one.
+type inviteConsumeRateLimiter interface {
+	Allow(key string, limit int, window time.Duration) bool
+}
+
 // registerInviteConsumeRoutes mounts Tier 0's consume surface (design
 // section 6.2) on router: a read-only GET confirmation page and a POST-only
 // consume action. It is called only from the CONFIGURED app — there is no
 // league to sign in to before setup completes, so this route does not
 // exist during SETUP or BootFailClosed.
 func registerInviteConsumeRoutes(router *route.Router, manager *auth.Manager, membership googleMembership, store inviteLinkStore) {
-	router.Add(route.Route{Pattern: "/auth/invite/{token}", Handler: inviteConsumeGetHandler(store)})
+	getLimiter := ratelimit.NewKeyed(4096, league.Default().Now)
+	router.Add(route.Route{Pattern: "/auth/invite/{token}", Handler: inviteConsumeGetHandler(store, getLimiter)})
 	router.Handle("POST /auth/invite/{token}", inviteConsumePostHandler(manager, membership, store))
 }
 
-func inviteConsumeGetHandler(store inviteLinkStore) route.PageHandler {
+func inviteConsumeGetHandler(store inviteLinkStore, limiters ...inviteConsumeRateLimiter) route.PageHandler {
 	return func(ctx *route.RouteContext) gosx.Node {
 		ctx.NoStore()
+		if len(limiters) > 0 && limiters[0] != nil && !limiters[0].Allow(inviteConsumeClientKey(ctx.Request), 30, time.Minute) {
+			ctx.SetStatus(http.StatusTooManyRequests)
+			return inviteConsumeMessageNode("Too many invite attempts.", "Wait a minute and try again.", false)
+		}
 		token := ctx.Param("token")
 		link, found, err := store.LookupInviteLinkByToken(token)
 		if err != nil || !found {
@@ -79,6 +93,17 @@ func inviteConsumePostHandler(manager *auth.Manager, membership googleMembership
 			session.AddFlash(r, "notice", "This invite link is not valid. Ask your commissioner for a new link.")
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
+		}
+		// Admission pre-check BEFORE consuming: a canonical identity that
+		// is not allowed must be turned away without burning the
+		// single-use invite link, so the link stays usable once admitted
+		// (completeSignIn would otherwise only refuse after the consume).
+		if membership != nil {
+			user := membership.CanonicalUser(auth.User{ID: link.Email, Email: link.Email, Name: link.Email})
+			if !membership.EmailAllowed(user.Email) {
+				http.Redirect(w, r, "/login?error=invite", http.StatusSeeOther)
+				return
+			}
 		}
 		ok, err := store.ConsumeInviteLink(token, link.Email, time.Now())
 		if err != nil || !ok {

@@ -95,10 +95,11 @@ func (g *setupTokenGuard) remintLocked() error {
 	return nil
 }
 
-// maybeExpireLocked re-mints when a claimed token has idled past
-// idleTimeout. Callers hold g.mu.
+// maybeExpireLocked re-mints when the current token (claimed or still
+// unclaimed) has idled past idleTimeout, so a boot token left sitting in
+// a log/console does not stay valid forever. Callers hold g.mu.
 func (g *setupTokenGuard) maybeExpireLocked() {
-	if g.claimed && g.idleTimeout > 0 && g.now().Sub(g.lastActivity) > g.idleTimeout {
+	if g.idleTimeout > 0 && g.now().Sub(g.lastActivity) > g.idleTimeout {
 		_ = g.remintLocked()
 	}
 }
@@ -130,7 +131,7 @@ func (g *setupTokenGuard) Authorized(sessionEpoch string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.maybeExpireLocked()
-	return g.claimed && sessionEpoch != "" && sessionEpoch == g.epoch
+	return g.claimed && sessionEpoch != "" && league.ConstantTimeTokenEqual(sessionEpoch, g.epoch)
 }
 
 // Touch records a wizard action, resetting the 60-minute idle clock.

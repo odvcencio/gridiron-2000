@@ -221,6 +221,11 @@ func pushURLForNotification(category, key string) string {
 		return "/matchups"
 	case categoryDraftReminders, categoryDraftLive, categoryDraftRecap:
 		return "/draft"
+	case categoryLeagueNews:
+		if strings.HasPrefix(key, "playoff:") {
+			return "/playoffs"
+		}
+		return "/"
 	default:
 		return "/"
 	}

@@ -110,14 +110,59 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "leaguerestore: create target directory: %v\n", err)
 		return 1
 	}
-	if err := moveFile(filepath.Join(stageDir, league.BackupDBEntryName), filepath.Join(*targetDir, league.BackupDBEntryName)); err != nil {
+	targetDBPath := filepath.Join(*targetDir, league.BackupDBEntryName)
+	targetConfigPath := filepath.Join(*targetDir, league.BackupConfigEntryName)
+	// When the archive also carries league.json, a pre-existing league.db
+	// is first moved aside to a temporary sibling backup. If placing the
+	// new league.json then fails, the old league.db is rolled back from
+	// that backup, so the directory is never left holding a mismatched
+	// db+config pair. The backup is removed once both files are in place.
+	var dbBackupPath string
+	if manifest.LeagueConfigIncluded {
+		if _, err := os.Stat(targetDBPath); err == nil {
+			backupFile, err := os.CreateTemp(*targetDir, ".league.db.backup-*")
+			if err != nil {
+				fmt.Fprintf(stderr, "leaguerestore: back up existing %s: %v\n", league.BackupDBEntryName, err)
+				return 1
+			}
+			dbBackupPath = backupFile.Name()
+			_ = backupFile.Close()
+			if err := moveFile(targetDBPath, dbBackupPath); err != nil {
+				fmt.Fprintf(stderr, "leaguerestore: back up existing %s: %v\n", league.BackupDBEntryName, err)
+				_ = os.Remove(dbBackupPath)
+				return 1
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(stderr, "leaguerestore: inspect existing %s: %v\n", league.BackupDBEntryName, err)
+			return 1
+		}
+	}
+	if err := moveFile(filepath.Join(stageDir, league.BackupDBEntryName), targetDBPath); err != nil {
+		if dbBackupPath != "" {
+			if rollbackErr := moveFile(dbBackupPath, targetDBPath); rollbackErr != nil {
+				fmt.Fprintf(stderr, "leaguerestore: roll back %s: %v (backup left at %s)\n", league.BackupDBEntryName, rollbackErr, dbBackupPath)
+			}
+		}
 		fmt.Fprintf(stderr, "leaguerestore: restore %s: %v\n", league.BackupDBEntryName, err)
 		return 1
 	}
 	if manifest.LeagueConfigIncluded {
-		if err := moveFile(filepath.Join(stageDir, league.BackupConfigEntryName), filepath.Join(*targetDir, league.BackupConfigEntryName)); err != nil {
+		if err := moveFile(filepath.Join(stageDir, league.BackupConfigEntryName), targetConfigPath); err != nil {
+			if dbBackupPath != "" {
+				if rollbackErr := moveFile(dbBackupPath, targetDBPath); rollbackErr != nil {
+					fmt.Fprintf(stderr, "leaguerestore: roll back %s: %v (backup left at %s)\n", league.BackupDBEntryName, rollbackErr, dbBackupPath)
+				}
+			} else {
+				// No pre-existing league.db to roll back to: remove the
+				// just-installed one rather than leave it paired with
+				// whatever league.json (if any) was already there.
+				_ = os.Remove(targetDBPath)
+			}
 			fmt.Fprintf(stderr, "leaguerestore: restore %s: %v\n", league.BackupConfigEntryName, err)
 			return 1
+		}
+		if dbBackupPath != "" {
+			_ = os.Remove(dbBackupPath)
 		}
 	}
 

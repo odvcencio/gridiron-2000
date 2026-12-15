@@ -32,6 +32,7 @@ spec:
       # issuer via the WIF provider's attribute mapping, not a
       # GCP-side annotation on this object.
       serviceAccountName: gridiron-backup
+      automountServiceAccountToken: false
       imagePullSecrets:
         - name: regcred
       securityContext:
@@ -39,6 +40,8 @@ spec:
         runAsUser: 65532
         runAsGroup: 65532
         fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: gridiron-2000
           # Example only. Pin your private operator manifest to your own image digest.

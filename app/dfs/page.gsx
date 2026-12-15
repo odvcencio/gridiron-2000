@@ -169,18 +169,18 @@ func DfsPoolRow(props DfsPoolRowProps) Node {
 			</If>
 			<If cond={props.Player.can_add == false}>
 				<If cond={props.Player.locked}>
-					<button class="draft-button" type="button" disabled="disabled">Locked</button>
+					<button class="draft-button" type="button" disabled="disabled" title="Locked after kickoff" aria-label={"Locked: " + props.Player.name + " game has kicked off"}>Locked</button>
 				</If>
 				<If cond={props.Player.locked == false}>
 					<If cond={props.Player.used}>
-						<button class="draft-button" type="button" disabled="disabled">In Lineup</button>
+						<button class="draft-button" type="button" disabled="disabled" title="Already in your lineup" aria-label={props.Player.name + " is already in your lineup"}>In Lineup</button>
 					</If>
 					<If cond={props.Player.used == false}>
 						<If cond={props.Player.exceeds_team_cap}>
-							<button class="draft-button" type="button" disabled="disabled">Stack Cap</button>
+							<button class="draft-button" type="button" disabled="disabled" title="Team stack cap reached" aria-label={"Stack cap reached for " + props.Player.name}>Stack Cap</button>
 						</If>
 						<If cond={props.Player.exceeds_team_cap == false}>
-							<button class="draft-button" type="button" disabled="disabled">Unavailable</button>
+							<button class="draft-button" type="button" disabled="disabled" title="Not eligible for this slot" aria-label={props.Player.name + " is unavailable for this slot"}>Unavailable</button>
 						</If>
 					</If>
 				</If>

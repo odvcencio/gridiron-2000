@@ -199,6 +199,53 @@ func TestInviteConsumeSingleUseOverHTTP(t *testing.T) {
 	}
 }
 
+// TestInviteConsumeGetRateLimited proves the GET confirmation page is
+// IP rate-limited: hammering /auth/invite/{token} past the per-minute
+// budget yields a 429 with the truthful "too many attempts" page rather
+// than another lookup-render.
+func TestInviteConsumeGetRateLimited(t *testing.T) {
+	hermeticEnv(t)
+	cfg, err := AppConfigFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, rt, err := BuildApp(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(rt.Close)
+	srv := httptest.NewServer(app.Build())
+	defer srv.Close()
+
+	const email = "invite-consume-rate-limited@sim.test"
+	token, err := league.Default().MintInviteLinkForTest(email)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Jar: mustCookieJar(t)}
+	for i := 0; i < 60; i++ {
+		response, err := client.Get(srv.URL + "/auth/invite/" + token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if response.StatusCode == http.StatusTooManyRequests {
+			if !strings.Contains(string(body), "Too many invite attempts.") {
+				t.Fatalf("rate-limited GET body did not contain the too-many-attempts message:\n%s", body)
+			}
+			return
+		}
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("GET /auth/invite/%s attempt %d = %d, want 200 (before limit) or 429", token, i+1, response.StatusCode)
+		}
+	}
+	t.Fatal("GET /auth/invite/{token} was never rate-limited after 60 attempts from one IP")
+}
+
 func mustCookieJar(t *testing.T) *cookiejar.Jar {
 	t.Helper()
 	jar, err := cookiejar.New(nil)

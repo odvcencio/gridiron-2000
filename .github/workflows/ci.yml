@@ -65,6 +65,7 @@ jobs:
   vet-and-test:
     name: vet, gofmt, short tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@v4
@@ -136,6 +137,7 @@ jobs:
   build:
     name: server build (Docker image context)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@v4
@@ -144,11 +146,14 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: go build (server binary, no image push)
-        run: go build -trimpath -o ./bin/gridiron-2000 .
+        run: |
+          go build -trimpath -o ./bin/gridiron-2000 .
+          go build -trimpath ./cmd/...
 
   e2e:
     name: browser suite (non-required)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: github.event_name != 'schedule'
     # Evidence, not a gate: a flaky headed-Chrome run must never block a
     # merge the way vet-and-test/race/build do. GitHub Actions' Ubuntu

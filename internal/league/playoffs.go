@@ -56,13 +56,13 @@ type PlayoffMatchup struct {
 // the Worst (non-head-to-head) contest: the sum of its weekly scores over
 // WeekScores, ranked against the rest of the field.
 type BestOfWorstStanding struct {
-	TeamID       string             `json:"team_id"`
-	OriginalSeed int                `json:"original_seed"`
-	WeekScores   map[int]float64    `json:"week_scores"`
-	TotalScore   float64            `json:"total_score"`
-	BestWeek     float64            `json:"best_week"`
-	WeeksPlayed  int                `json:"weeks_played"`
-	Rank         int                `json:"rank"`
+	TeamID       string          `json:"team_id"`
+	OriginalSeed int             `json:"original_seed"`
+	WeekScores   map[int]float64 `json:"week_scores"`
+	TotalScore   float64         `json:"total_score"`
+	BestWeek     float64         `json:"best_week"`
+	WeeksPlayed  int             `json:"weeks_played"`
+	Rank         int             `json:"rank"`
 }
 
 // BestOfWorstState is the Best of the Worst contest state. Mode is
@@ -206,6 +206,25 @@ func ValidatePlayoffConfig(cfg PlayoffConfig, leagueTeamCount, divisionCount, se
 		}
 		if bowEnd := start + weeks - 1; bowEnd > seasonFinalWeek {
 			return fmt.Errorf("playoffs.bestOfWorst (weeks ending week %d) runs past season.finalWeek (%d)", bowEnd, seasonFinalWeek)
+		}
+	}
+	switch cfg.Qualification {
+	case "", "top-record", "division-winners-wildcards":
+	default:
+		return fmt.Errorf("playoffs.qualification must be one of top-record, division-winners-wildcards")
+	}
+	if cfg.Qualification == "division-winners-wildcards" && divisionCount == 0 {
+		return fmt.Errorf("playoffs.qualification requires divisions to exist")
+	}
+	if cfg.Byes < 0 || cfg.Byes > cfg.TeamCount {
+		return fmt.Errorf("playoffs.byes must be between 0 and %d", cfg.TeamCount)
+	}
+	if expectedByes := nextPow2(cfg.TeamCount) - cfg.TeamCount; cfg.Byes != 0 && cfg.Byes != expectedByes {
+		return fmt.Errorf("playoffs.byes must equal %d for %d playoff teams", expectedByes, cfg.TeamCount)
+	}
+	if len(cfg.TiebreakOrder) > 0 {
+		if err := ValidateTiebreakChain(cfg.TiebreakOrder); err != nil {
+			return fmt.Errorf("playoffs.tiebreakOrder: %w", err)
 		}
 	}
 	return nil

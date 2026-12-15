@@ -194,6 +194,17 @@ GRIDIRON_DEPLOY_CHECK_CONFIG=1 ferrous-wheel run scripts/deploy.fw
 GRIDIRON_DEPLOY_MODE=diff ferrous-wheel run scripts/deploy.fw
 # After reviewing the generated diff:
 GRIDIRON_DEPLOY_MODE=apply ferrous-wheel run scripts/deploy.fw
+
+# Roll back (dry-run plan by default; zero cluster change):
+ferrous-wheel run scripts/deploy.fw -- rollback
+# Direct Ferrous Wheel shorthand (same rollback command):
+ferrous-wheel scripts/deploy.fw rollback
+# Apply the verified rollback plan:
+ferrous-wheel run scripts/deploy.fw -- rollback --apply
+ferrous-wheel scripts/deploy.fw rollback --apply
+# Or target an earlier run / explicit Deployment revisions:
+ferrous-wheel run scripts/deploy.fw -- rollback --run-dir /secure/state/release-...-apply --target app --apply
+ferrous-wheel run scripts/deploy.fw -- rollback --app-revision 183 --relay-revision 11 --apply
 ```
 
 The configuration check validates the targets and supported manifest set. It
@@ -209,9 +220,29 @@ modes retain these gates:
 5. Show a server-side dry-run diff. Protect namespaces, volumes, and routing
    from unreviewed changes. Network changes require the existing explicit
    acknowledgement.
-6. In `apply` mode only, record live state, apply the changed objects, verify
-   rollout and application health, and roll back failed changes when the
-   persisted schema remains compatible.
+6. In `apply` mode only, record live state (including `rollback.json`), apply
+   the changed objects, verify rollout and application health, and roll back
+   failed changes when the persisted schema remains compatible.
+
+The `rollback` mode skips the clean-Git/build/Docker gates so emergency undos
+work from any checkout state while keeping safety gates intact:
+
+1. Default to dry-run (`PLANNED`); pass `--apply` (or `GRIDIRON_DEPLOY_MODE=rollback-apply`
+   / `GRIDIRON_DEPLOY_ROLLBACK_APPLY=1`) to mutate the cluster.
+2. Resolve the target changes from the latest matching `apply` run (or `--run-dir`
+   / `--app-revision` / `--relay-revision`), in reverse stage order.
+3. Verify each Deployment target maps to a cluster ReplicaSet pinned by digest
+   matching any recorded previous image.
+4. Run the schema compatibility gate against the live `/api/health` payload and
+   recorded target schema; refuse image-only rollbacks whenever persisted
+   logical/SQLite versions exceed what the target image supports (not
+   overrideable), and require `--ack-unknown-schema` only when schema limits
+   are unknown.
+5. Require `--ack-network-diff` (`GRIDIRON_DEPLOY_ACK_NETWORK_DIFF=1`) before
+   applying a rollback that touches `Service`, `Ingress`, or `NetworkPolicy`.
+6. After `--apply`, run the public `/`, `/api/health`, loopback health,
+   in-pod `statrelay` probe, and Tank01 checks, then write updated digest-pinned
+   manifests to `pin/*.yaml` for private retention.
 
 Each run saves rendered manifests, diffs, backups, and `summary.txt` under
 `GRIDIRON_DEPLOY_STATE_DIR` (default `~/.local/state/gridiron-deploy`). These

@@ -99,7 +99,7 @@ func (g *gcsBackupSink) Copy(ctx context.Context, _ string) error {
 		return fmt.Errorf("GCS auth: %w", err)
 	}
 
-	object := fmt.Sprintf("gridiron/league-%s.db.gz", g.now().UTC().Format("20060102T150405Z"))
+	object := fmt.Sprintf("gridiron/league-%s.db.gz", g.now().UTC().Format("20060102T150405.000Z"))
 	uploadURL := fmt.Sprintf("%s/upload/storage/v1/b/%s/o?uploadType=media&name=%s",
 		g.uploadBaseURL, url.PathEscape(g.bucket), url.QueryEscape(object))
 

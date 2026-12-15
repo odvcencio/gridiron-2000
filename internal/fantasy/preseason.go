@@ -472,7 +472,7 @@ const defaultBoxScoreMaxBody = 32 << 20
 
 // NewBoxScoreClient builds a standalone client for a caller outside
 // Service (the live poller's own client, or a replay-mode fake relay). A
-// nil httpClient defaults to http.DefaultClient. baseURL is required —
+// nil httpClient defaults to a client with a 30s timeout. baseURL is required —
 // this client always talks to a relay (statrelay or a replay server),
 // never straight to RapidAPI — and an empty one is almost certainly a
 // missing TANK01_BASE_URL, so it returns an error rather than silently
@@ -485,7 +485,7 @@ func NewBoxScoreClient(baseURL string, season int, httpClient *http.Client, maxB
 		return nil, fmt.Errorf("NewBoxScoreClient: baseURL is required")
 	}
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = &http.Client{Timeout: 30 * time.Second}
 	}
 	if maxBodyBytes <= 0 {
 		maxBodyBytes = defaultBoxScoreMaxBody

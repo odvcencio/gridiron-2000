@@ -62,6 +62,20 @@ func TestLoadRuntimeEnvFileRejectsMalformedLine(t *testing.T) {
 	}
 }
 
+func TestLoadRuntimeEnvFileRejectsUnknownKey(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GRIDIRON_TEST_AUTH", "")
+	if err := os.WriteFile(runtimeEnvPath(dir), []byte("GRIDIRON_TEST_AUTH=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadRuntimeEnvFile(dir); err == nil {
+		t.Fatal("expected an error for an unsupported runtime.env key")
+	}
+	if got := os.Getenv("GRIDIRON_TEST_AUTH"); got != "" {
+		t.Fatalf("GRIDIRON_TEST_AUTH = %q, want it unset (rejected key must not be set)", got)
+	}
+}
+
 func TestRenderRuntimeEnvContent(t *testing.T) {
 	content := string(renderRuntimeEnv("commish@example.com", []identityAliasPair{
 		{Alias: "alt@example.com", Canonical: "commish@example.com"},
@@ -73,6 +87,31 @@ func TestRenderRuntimeEnvContent(t *testing.T) {
 	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("rendered runtime.env missing %q:\n%s", want, content)
+		}
+	}
+}
+
+func TestRenderRuntimeEnvStripsNewlines(t *testing.T) {
+	contentBytes := renderRuntimeEnv(
+		"commish@example.com\nEVIL_EMAIL=pwned@example.com",
+		[]identityAliasPair{{Alias: "alt@example.com\nEVIL_ALIAS=1", Canonical: "commish@example.com\r\nEVIL_CANONICAL=1"}},
+		"supersecret\r\nEVIL_SECRET=1",
+	)
+	content := string(contentBytes)
+	if strings.Contains(content, "\r") {
+		t.Fatalf("rendered runtime.env contains CR:\n%q", content)
+	}
+	if strings.Contains(content, "\nEVIL") {
+		t.Fatalf("crafted value injected an extra line into rendered runtime.env:\n%s", content)
+	}
+	lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("rendered runtime.env has %d lines, want 4 (header + 3 keys):\n%s", len(lines), content)
+	}
+	for _, line := range lines[1:] {
+		key, _, ok := strings.Cut(line, "=")
+		if !ok || !allowedRuntimeEnvKey(key) {
+			t.Fatalf("rendered line %q does not start with an allowed key", line)
 		}
 	}
 }

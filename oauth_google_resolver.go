@@ -108,7 +108,7 @@ func googleOAuthResolver() auth.OAuthUserResolver {
 			return auth.User{}, fmt.Errorf("google userinfo failed: %s", strings.TrimSpace(string(body)))
 		}
 		var payload googleUserInfo
-		if err := json.NewDecoder(res.Body).Decode(&payload); err != nil {
+		if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&payload); err != nil {
 			return auth.User{}, err
 		}
 		email := strings.ToLower(strings.TrimSpace(payload.Email))
