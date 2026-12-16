@@ -16665,7 +16665,6 @@ a.skip-link {
     padding-block: 0;
     line-height: 1.06;
     font-size: var(--type-xs);
-    white-space: nowrap;
   }
 
   .site-rail .primary-navigation__groups {

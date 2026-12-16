@@ -320,3 +320,111 @@ func TestSuperBowlKnockoutLifecycleClaimLockDigitsWinnersAndSQLite(t *testing.T)
 	}
 	_ = strings.Contains("ok", "ok")
 }
+
+func TestSuperBowlKnockoutPickemWeights20PctWeeksWonAnd5PctTotalWins(t *testing.T) {
+	eastern := easternTestLocation(t)
+	svc := newTestService(t, false)
+	now := time.Date(2027, 1, 20, 12, 0, 0, 0, time.UTC)
+	svc.now = func() time.Time { return now }
+
+	for _, email := range []string{"weeks-champ@example.com", "high-wins@example.com", "tie-winner@example.com"} {
+		if _, _, err := svc.store.AssignMember(email, email); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Build 3 settled Pick'em weeks:
+	// - Week 1 (2 games): weeks-champ wins Week 1 outright (2-0), high-wins goes 0-2, tie-winner goes 1-1.
+	// - Week 2 (2 games): weeks-champ wins Week 2 outright (2-0), high-wins goes 1-1, tie-winner goes 1-1.
+	// - Week 3 (4 games): high-wins wins Week 3 (4-0), tie-winner goes 3-1, weeks-champ goes 1-3.
+	// Totals across Weeks 1-3:
+	// - weeks-champ: 2 weeks won (Wk1, Wk2), 5-3 total wins (wins 20% pillar, behind high-wins on 5% wins!)
+	// - high-wins:   1 week won (Wk3),      5-3 total wins -> wait let's give high-wins MORE total wins (6 vs 5):
+	// Make Week 3 have 5 games: high-wins 5-0 (total 6-3, 1 wk won), weeks-champ 1-4 (total 5-4, 2 wks won), tie-winner 2-3 (total 4-5, 0 wks won).
+	wk1 := time.Date(2026, 9, 13, 13, 0, 0, 0, eastern)
+	wk2 := wk1.Add(7 * 24 * time.Hour)
+	wk3 := wk2.Add(7 * 24 * time.Hour)
+	var games []GameInfo
+	addGames := func(prefix string, week int, kickoff time.Time, count int) {
+		for i := 0; i < count; i++ {
+			games = append(games, GameInfo{
+				ID:                fmt.Sprintf("%s-%d", prefix, i),
+				Week:              week,
+				GameType:          "REG",
+				Kickoff:           kickoff,
+				Away:              "BUF",
+				Home:              "MIA",
+				AwayScore:         28,
+				HomeScore:         14,
+				Final:             true,
+				ScoresPresent:     true,
+				SpreadLinePresent: true,
+				SpreadLineTenths:  35,
+				SourceObservedAt:  kickoff.Add(-7 * 24 * time.Hour),
+			})
+		}
+	}
+	addGames("w1", 1, wk1, 2)
+	addGames("w2", 2, wk2, 2)
+	addGames("w3", 3, wk3, 5)
+	svc.SetPickemScheduleSource(func() []GameInfo { return games })
+	if err := svc.pickemMarketTick(now); err != nil {
+		t.Fatal(err)
+	}
+
+	pick := func(email, id string, win bool, ko time.Time) {
+		team := "MIA"
+		if win {
+			team = "BUF"
+		}
+		if err := svc.store.SetPickem(email, id, team, ko.Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Week 1 (2 games)
+	for i := 0; i < 2; i++ {
+		id := fmt.Sprintf("w1-%d", i)
+		pick("weeks-champ@example.com", id, true, wk1)
+		pick("high-wins@example.com", id, false, wk1)
+		pick("tie-winner@example.com", id, i == 0, wk1)
+	}
+	// Week 2 (2 games)
+	for i := 0; i < 2; i++ {
+		id := fmt.Sprintf("w2-%d", i)
+		pick("weeks-champ@example.com", id, true, wk2)
+		pick("high-wins@example.com", id, i == 0, wk2)
+		pick("tie-winner@example.com", id, i == 0, wk2)
+	}
+	// Week 3 (5 games): high-wins 5-0 (total 6-3, 1 wk); weeks-champ 1-4 (total 5-4, 2 wks); tie-winner 2-3 (total 4-5, 0 wks)
+	for i := 0; i < 5; i++ {
+		id := fmt.Sprintf("w3-%d", i)
+		pick("weeks-champ@example.com", id, i == 0, wk3)
+		pick("high-wins@example.com", id, true, wk3)
+		pick("tie-winner@example.com", id, i < 2, wk3)
+	}
+
+	entrants, _ := svc.computeSuperBowlAllocations(nil, svc.store.Snapshot(), now)
+	byEmail := make(map[string]sbCombinedEntrant, len(entrants))
+	for _, e := range entrants {
+		byEmail[e.email] = e
+	}
+	wc := byEmail["weeks-champ@example.com"]
+	hw := byEmail["high-wins@example.com"]
+	tw := byEmail["tie-winner@example.com"]
+
+	if wc.pickemWeeksScore <= hw.pickemWeeksScore {
+		t.Fatalf("expected 2-week winner (%v) > 1-week winner (%v) on 20%% weeks-won pillar", wc.pickemWeeksScore, hw.pickemWeeksScore)
+	}
+	if hw.pickemWinsScore <= wc.pickemWinsScore {
+		t.Fatalf("expected 6-win total (%v) > 5-win total (%v) on 5%% total-wins pillar", hw.pickemWinsScore, wc.pickemWinsScore)
+	}
+	if wc.combinedScore <= hw.combinedScore {
+		t.Fatalf("expected 20%% weeks won to outweigh 5%% total wins: weeks-champ combined=%.2f <= high-wins combined=%.2f", wc.combinedScore, hw.combinedScore)
+	}
+	if wc.allocated <= hw.allocated {
+		t.Fatalf("expected weeks-champ (%d) > high-wins (%d) squares", wc.allocated, hw.allocated)
+	}
+	if hw.allocated <= tw.allocated {
+		t.Fatalf("expected high-wins (%d) > tie-winner (%d) squares", hw.allocated, tw.allocated)
+	}
+}

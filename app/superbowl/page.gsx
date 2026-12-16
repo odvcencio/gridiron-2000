@@ -56,6 +56,10 @@ type SuperBowlAllocationRow struct {
 	IsViewer            bool
 	PickemLabel         string
 	PickemScore         string
+	PickemWeeksLabel    string
+	PickemWeeksScore    string
+	PickemWinsLabel     string
+	PickemWinsScore     string
 	FantasyRegLabel     string
 	FantasyRegScore     string
 	FantasyPlayoffLabel string
@@ -237,18 +241,19 @@ func Page() Node {
 		<section class="player-pool" id="sb-allocations">
 			<div class="pool-toolbar">
 				<div>
-					<span class="section-index">EQUAL 25% WEIGHTING · 100 TOTAL SQUARES</span>
+					<span class="section-index">20% PICK'EM WEEKS · 5% PICK'EM WINS · 25% FANTASY REG · 25% PLAYOFFS · 25% BLITZ</span>
 					<h2>Combined Standings &amp; Square Distribution</h2>
 				</div>
 			</div>
-			<p class="scoring-note">Every member gets a 3-square floor; remaining squares distribute proportionally across Combined Pick'em (25%), Fantasy Regular Season (25%), Fantasy Playoffs (25%), and Playoff Blitz (25%).</p>
+			<p class="scoring-note">Every member gets a 3-square floor; remaining squares distribute proportionally across Pick'em Weeks Won (20%), Pick'em Total Wins tiebreak (5%), Fantasy Regular Season (25%), Fantasy Playoffs (25%), and Playoff Blitz (25%).</p>
 			<div class="sb-alloc-wrap">
 				<table class="sb-alloc-table" aria-label="Combined 4-contest Super Bowl Knockout allocation">
 					<thead>
 						<tr>
 							<th class="pickem-standings__rank" scope="col">#</th>
 							<th scope="col">Manager</th>
-							<th scope="col">Pick'em (25%)</th>
+							<th scope="col">Pick'em Weeks (20%)</th>
+							<th scope="col">Pick'em Wins (5%)</th>
 							<th scope="col">Fantasy Reg (25%)</th>
 							<th scope="col">Fantasy Playoffs (25%)</th>
 							<th scope="col">Playoff Blitz (25%)</th>
@@ -266,7 +271,8 @@ func Page() Node {
 										<If cond={row.HasTeam}><span class="position-chip">{row.Team}</span></If>
 									</div>
 								</th>
-								<td class="mono">{row.PickemLabel} <small>({row.PickemScore})</small></td>
+								<td class="mono">{row.PickemWeeksLabel} <small>({row.PickemWeeksScore})</small></td>
+								<td class="mono">{row.PickemWinsLabel} <small>({row.PickemWinsScore})</small></td>
 								<td class="mono">{row.FantasyRegLabel} <small>({row.FantasyRegScore})</small></td>
 								<td class="mono">{row.FantasyPlayoffLabel} <small>({row.FantasyPlayoffScore})</small></td>
 								<td class="mono">{row.DFSLabel} <small>({row.DFSScore})</small></td>

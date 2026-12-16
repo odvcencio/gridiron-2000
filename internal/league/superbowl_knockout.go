@@ -81,6 +81,10 @@ type SuperBowlAllocationRow struct {
 	IsViewer            bool
 	PickemLabel         string
 	PickemScore         string
+	PickemWeeksLabel    string
+	PickemWeeksScore    string
+	PickemWinsLabel     string
+	PickemWinsScore     string
 	FantasyRegLabel     string
 	FantasyRegScore     string
 	FantasyPlayoffLabel string
@@ -187,6 +191,10 @@ type sbCombinedEntrant struct {
 	pickemLabel         string
 	pickemRank          int
 	pickemScore         float64
+	pickemWeeksLabel    string
+	pickemWeeksScore    float64
+	pickemWinsLabel     string
+	pickemWinsScore     float64
 	fantasyRegLabel     string
 	fantasyRegRank      int
 	fantasyRegScore     float64
@@ -254,11 +262,23 @@ func (s *Service) computeSuperBowlAllocations(r *http.Request, state PersistedSt
 		return nil, map[string]int{}
 	}
 
-	// 1. Combined Pick'em (Regular Season Weeks 1-18 + Playoff Pick'em Weeks 19-22).
+	// 1. Combined Pick'em (Regular Season Weeks 1-18 + Playoff Pick'em Weeks 19-22):
+	// Pick'em Weeks Won is weighted 20% (primary criteria) and Pick'em Total Wins is weighted 5% (tiebreak).
 	allPickemGames := s.pickemSchedule()
 	regGames := pickemRegularSeasonGames(allPickemGames)
 	playoffGames := pickemPlayoffGames(allPickemGames)
+	_, regPickemStandings := s.pickemSeasonHighlights(state, regGames, now)
+	_, playoffPickemStandings := s.pickemPlayoffHighlights(state, playoffGames, now)
+	weeksWonByEmail := make(map[string]int, len(emails))
+	for rawOwner, st := range regPickemStandings {
+		weeksWonByEmail[canonicalSBEmail(rawOwner)] += st.weeksWon
+	}
+	for rawOwner, st := range playoffPickemStandings {
+		weeksWonByEmail[canonicalSBEmail(rawOwner)] += st.weeksWon
+	}
+
 	type pickemStat struct {
+		weeksWon     int
 		wins         int
 		losses       int
 		playoffWins  int
@@ -281,6 +301,7 @@ func (s *Service) computeSuperBowlAllocations(r *http.Request, state PersistedSt
 		totalWins := regRec.Wins + playRec.Wins
 		totalLosses := regRec.Losses + playRec.Losses
 		pickemStats[email] = pickemStat{
+			weeksWon:     weeksWonByEmail[email],
 			wins:         totalWins,
 			losses:       totalLosses,
 			playoffWins:  playRec.Wins,
@@ -288,6 +309,27 @@ func (s *Service) computeSuperBowlAllocations(r *http.Request, state PersistedSt
 		}
 		pickemOrdered = append(pickemOrdered, email)
 	}
+
+	// 1a. Pick'em Weeks Won (20%) — primary criterion.
+	pickemWeeksOrder := append([]string(nil), pickemOrdered...)
+	sort.Slice(pickemWeeksOrder, func(i, j int) bool {
+		a, b := pickemStats[pickemWeeksOrder[i]], pickemStats[pickemWeeksOrder[j]]
+		if a.weeksWon != b.weeksWon {
+			return a.weeksWon > b.weeksWon
+		}
+		return pickemWeeksOrder[i] < pickemWeeksOrder[j]
+	})
+	pickemWeeksRanks := make(map[string]int, len(pickemWeeksOrder))
+	for i, email := range pickemWeeksOrder {
+		if i > 0 && pickemStats[pickemWeeksOrder[i-1]].weeksWon == pickemStats[email].weeksWon {
+			pickemWeeksRanks[email] = pickemWeeksRanks[pickemWeeksOrder[i-1]]
+			continue
+		}
+		pickemWeeksRanks[email] = i + 1
+	}
+	pickemWeeksScores := sbPillarScoresFromRanks(pickemWeeksRanks)
+
+	// 1b. Pick'em Total Wins (5%) — tiebreaker criterion.
 	sort.Slice(pickemOrdered, func(i, j int) bool {
 		a, b := pickemStats[pickemOrdered[i]], pickemStats[pickemOrdered[j]]
 		if a.wins != b.wins {
@@ -303,20 +345,20 @@ func (s *Service) computeSuperBowlAllocations(r *http.Request, state PersistedSt
 		}
 		return pickemOrdered[i] < pickemOrdered[j]
 	})
-	pickemRanks := make(map[string]int, len(pickemOrdered))
+	pickemWinsRanks := make(map[string]int, len(pickemOrdered))
 	for i, email := range pickemOrdered {
 		if i > 0 {
 			prev := pickemStats[pickemOrdered[i-1]]
 			cur := pickemStats[email]
 			pt, ct := prev.wins+prev.losses, cur.wins+cur.losses
 			if prev.wins == cur.wins && prev.wins*ct == cur.wins*pt && prev.playoffWins == cur.playoffWins {
-				pickemRanks[email] = pickemRanks[pickemOrdered[i-1]]
+				pickemWinsRanks[email] = pickemWinsRanks[pickemOrdered[i-1]]
 				continue
 			}
 		}
-		pickemRanks[email] = i + 1
+		pickemWinsRanks[email] = i + 1
 	}
-	pickemScores := sbPillarScoresFromRanks(pickemRanks)
+	pickemWinsScores := sbPillarScoresFromRanks(pickemWinsRanks)
 
 	// 2. Fantasy Regular Season.
 	fantasyRegRanks := make(map[string]int, len(emails))
@@ -391,9 +433,13 @@ func (s *Service) computeSuperBowlAllocations(r *http.Request, state PersistedSt
 		if m.TeamID != "" {
 			teamAbbr = s.teamView(state, m.TeamID).Abbreviation
 		}
+		pWeeksLabel := "—"
+		pWinsLabel := "—"
 		pLabel := "—"
 		if ps, ok := pickemStats[email]; ok {
-			pLabel = fmt.Sprintf("%d-%d", ps.wins, ps.losses)
+			pWeeksLabel = CountNoun(ps.weeksWon, "wk")
+			pWinsLabel = fmt.Sprintf("%d-%d", ps.wins, ps.losses)
+			pLabel = fmt.Sprintf("%d wk · %d-%d", ps.weeksWon, ps.wins, ps.losses)
 		}
 		frLabel := "—"
 		if lbl, ok := fantasyRegLabel[email]; ok {
@@ -407,18 +453,24 @@ func (s *Service) computeSuperBowlAllocations(r *http.Request, state PersistedSt
 		if lbl, ok := dfsLabels[email]; ok {
 			dLabel = lbl
 		}
-		pScore := pickemScores[email]
+		pWeeksScore := pickemWeeksScores[email]
+		pWinsScore := pickemWinsScores[email]
+		pScore := 0.80*pWeeksScore + 0.20*pWinsScore
 		frScore := fantasyRegScores[email]
 		fpScore := fantasyPlayoffScores[email]
 		dScore := dfsScores[email]
-		combined := 0.25 * (pScore + frScore + fpScore + dScore)
+		combined := 0.20*pWeeksScore + 0.05*pWinsScore + 0.25*frScore + 0.25*fpScore + 0.25*dScore
 		list = append(list, sbCombinedEntrant{
 			email:               email,
 			name:                name,
 			team:                teamAbbr,
 			pickemLabel:         pLabel,
-			pickemRank:          pickemRanks[email],
+			pickemRank:          pickemWeeksRanks[email],
 			pickemScore:         pScore,
+			pickemWeeksLabel:    pWeeksLabel,
+			pickemWeeksScore:    pWeeksScore,
+			pickemWinsLabel:     pWinsLabel,
+			pickemWinsScore:     pWinsScore,
 			fantasyRegLabel:     frLabel,
 			fantasyRegRank:      fantasyRegRanks[email],
 			fantasyRegScore:     frScore,
@@ -652,7 +704,15 @@ func (s *Service) computeFantasyPlayoffMemberRanks(state PersistedState, members
 		}
 		if r, ok := teamRank[tid]; ok {
 			ranks[email] = r
-			labels[email] = fmt.Sprintf("#%d · %s", r, teamLbl[tid])
+			lbl := teamLbl[tid]
+			prefix := fmt.Sprintf("#%d · ", r)
+			if strings.HasPrefix(lbl, "Seed ") {
+				// Avoid redundant "#1 · Seed #1 · R1"; display "#1 · R1".
+				if _, rest, cut := strings.Cut(lbl, " · "); cut {
+					lbl = rest
+				}
+			}
+			labels[email] = prefix + lbl
 		}
 	}
 	return ranks, labels
@@ -943,6 +1003,10 @@ func (s *Service) SuperBowlKnockoutData(r *http.Request) map[string]any {
 			IsViewer:            viewerKey != "" && e.email == viewerKey,
 			PickemLabel:         e.pickemLabel,
 			PickemScore:         fmt.Sprintf("%.1f", e.pickemScore),
+			PickemWeeksLabel:    e.pickemWeeksLabel,
+			PickemWeeksScore:    fmt.Sprintf("%.1f", e.pickemWeeksScore),
+			PickemWinsLabel:     e.pickemWinsLabel,
+			PickemWinsScore:     fmt.Sprintf("%.1f", e.pickemWinsScore),
 			FantasyRegLabel:     e.fantasyRegLabel,
 			FantasyRegScore:     fmt.Sprintf("%.1f", e.fantasyRegScore),
 			FantasyPlayoffLabel: e.fantasyPlayoffLabel,
@@ -958,7 +1022,7 @@ func (s *Service) SuperBowlKnockoutData(r *http.Request) map[string]any {
 	}
 
 	statusLabel := "PREVIEW · STANDINGS LIVE"
-	statusNote := "Square shares update live across Combined Pick'em (25%), Fantasy Reg (25%), Fantasy Playoffs (25%), and Playoff Blitz (25%). Commissioner opens claiming once the Super Bowl field is set."
+	statusNote := "Square shares update live across Pick'em Weeks Won (20%), Pick'em Total Wins (5%), Fantasy Reg (25%), Fantasy Playoffs (25%), and Playoff Blitz (25%). Commissioner opens claiming once the Super Bowl field is set."
 	switch status {
 	case SuperBowlStatusOpen:
 		statusLabel = "OPEN FOR SQUARE PICKS"
