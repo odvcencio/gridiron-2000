@@ -130,7 +130,7 @@ func expectedStorePersistMutators() map[persistCallerID]struct{} {
 		"ResetDraft", "ResetLeague", "SetDraftAtOverride", "SetTeamName", "ResetTeamName", "SetDraftOrder", "DrawDraftOrder",
 		"TrimUnclaimedSeatsConfirmed", "SetScoringValue", "ResetScoring", "InitReceptionFromScoringFormat",
 		"BoardAdd", "BoardMove", "BoardMoveTo", "BoardRemove", "BoardClear", "BoardRemoveTaken",
-		"SetPickem", "BackfillPickemEnteredAt", "BlitzSetEntry", "PlayoffDFSSetEntry", "FirstSend", "FirstSendBatch",
+		"SetPickem", "BackfillPickemEnteredAt", "BlitzSetEntry", "PlayoffDFSSetEntry", "MutateSuperBowlKnockout", "FirstSend", "FirstSendBatch",
 		"PruneSentLog", "SetNotifyPref", "SetUIPreference", "SetSchedule", "SetScheduleWeek",
 		"SetScheduleWeekWithLineups", "SetPhase", "SetPlayoffs",
 		"SetRosterOverride", "ClearRosterOverride", "SetLineupSlot",

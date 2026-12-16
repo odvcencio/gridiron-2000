@@ -25,6 +25,7 @@ var pageLabelEntries = []struct {
 	{"/matchups", "Matchups"},
 	{"/playoffs", "Playoffs"},
 	{"/dfs", "Playoff Blitz"},
+	{"/superbowl", "Super Bowl Knockout"},
 	{"/blitz", "Preseason Blitz"},
 	{"/wire", "the Signal Wire"},
 	{"/activity", "Activity"},

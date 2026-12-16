@@ -45,6 +45,7 @@ func reconcileIdentityState(state *PersistedState, resolver identity.Resolver) (
 	if err := reconcilePlayoffDFSEntries(state, resolver); err != nil {
 		return false, err
 	}
+	reconcileSuperBowlKnockout(state, resolver)
 	if err := reconcileNotifyPrefs(state, resolver); err != nil {
 		return false, err
 	}
@@ -320,6 +321,30 @@ func clonePlayoffDFSEntry(entry PlayoffDFSEntry) PlayoffDFSEntry {
 	}
 	entry.Slots = slots
 	return entry
+}
+
+func reconcileSuperBowlKnockout(state *PersistedState, resolver identity.Resolver) {
+	if state == nil || state.SuperBowlKnockout == nil {
+		return
+	}
+	sb := state.SuperBowlKnockout
+	if len(sb.FrozenAllocations) > 0 {
+		out := make(map[string]int, len(sb.FrozenAllocations))
+		for raw, count := range sb.FrozenAllocations {
+			out[resolver.Resolve(raw)] += count
+		}
+		sb.FrozenAllocations = out
+	}
+	if len(sb.Squares) > 0 {
+		out := make(map[string]string, len(sb.Squares))
+		for cell, rawOwner := range sb.Squares {
+			if strings.TrimSpace(rawOwner) == "" {
+				continue
+			}
+			out[cell] = resolver.Resolve(rawOwner)
+		}
+		sb.Squares = out
+	}
 }
 
 func reconcileNotifyPrefs(state *PersistedState, resolver identity.Resolver) error {

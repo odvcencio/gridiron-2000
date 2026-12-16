@@ -422,6 +422,7 @@ func newPracticeDraft(base *Service, key, teamID string, startRound int, now tim
 	base.poolMu.Lock()
 	poolStatusFn := base.poolStatusFn
 	scheduleFn := base.scheduleFn
+	pickemScheduleFn := base.pickemScheduleFn
 	historicalFn := base.historicalFn
 	weekStatsFn := base.weekStatsFn
 	injuryFn := base.injuryFn
@@ -445,6 +446,7 @@ func newPracticeDraft(base *Service, key, teamID string, startRound int, now tim
 		pickClockDefault:  base.pickClockDefault,
 		poolStatusFn:      poolStatusFn,
 		scheduleFn:        scheduleFn,
+		pickemScheduleFn:  pickemScheduleFn,
 		historicalFn:      historicalFn,
 		weekStatsFn:       weekStatsFn,
 		injuryFn:          injuryFn,

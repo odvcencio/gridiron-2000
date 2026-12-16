@@ -479,8 +479,7 @@ func PickemLiveRegion() Node {
 			<div class="draft-masthead__copy">
 				<span class="signal-label">
 					<span class="signal-mark" aria-hidden="true"></span>
-					PICK 'EM HQ // WEEK
-					{data.week}
+					PICK 'EM HQ // {data.week_label}
 				</span>
 				<h1>Pick'em</h1>
 			</div>
@@ -502,11 +501,19 @@ func PickemLiveRegion() Node {
 				</strong>
 			</div>
 			<div class="pickem-record__stat">
-				<span class="section-index">SEASON</span>
+				<span class="section-index">REGULAR SEASON</span>
 				<strong class="mono">
 					{data.record.season_wins}
 					-
 					{data.record.season_losses}
+				</strong>
+			</div>
+			<div class="pickem-record__stat">
+				<span class="section-index">PLAYOFFS</span>
+				<strong class="mono">
+					{data.record.playoff_wins}
+					-
+					{data.record.playoff_losses}
 				</strong>
 			</div>
 			<div class="pickem-record__stat">
@@ -571,8 +578,8 @@ func PickemLiveRegion() Node {
 			<div class="pool-toolbar">
 				<div>
 					<span class="section-index">
-						WEEK
-						{data.week}
+						{data.week_label}
+						·
 						SLATE
 					</span>
 					<h2>Weekly slate</h2>
@@ -643,7 +650,7 @@ func PickemLiveRegion() Node {
 			<section class="player-pool">
 				<div class="pool-toolbar">
 					<div>
-						<span class="section-index">SEASON LEADERBOARD</span>
+						<span class="section-index">REGULAR SEASON · WEEKS 1–18</span>
 						<h2 id="pickem-season-standings">Season standings</h2>
 					</div>
 				</div>
@@ -671,7 +678,7 @@ func PickemLiveRegion() Node {
 							</Each>
 						</tbody>
 					</table>
-					<p class="scoring-note pickem-standing-order">Ranked by weeks won, total wins, then best weekly record.</p>
+					<p class="scoring-note pickem-standing-order">NFL Weeks 1–18 · Ranked by weeks won, total wins, then best weekly record.</p>
 				</If>
 				<ul class="pickem-trophies" aria-label="Season highlights, settled weeks only">
 					<Each of={data.season_highlights} as="trophy">
@@ -690,12 +697,58 @@ func PickemLiveRegion() Node {
 					</p>
 				</If>
 			</section>
+			<If cond={data.show_playoff_board}>
+				<section class="player-pool">
+					<div class="pool-toolbar">
+						<div>
+							<span class="section-index">PLAYOFF PICK'EM · WILD CARD – SUPER BOWL</span>
+							<h2 id="pickem-playoff-standings">Playoff standings</h2>
+						</div>
+					</div>
+					<If cond={data.playoff_leaderboard_empty}>
+						<div class="empty-tape">
+							<strong>PLAYOFF PICK'EM RUNS SEPARATELY</strong>
+							<p>
+								Wild Card, Divisional, Conference, and Super Bowl picks (NFL Weeks 19–22) score in their own playoff race without touching Regular Season records. Combined Regular Season + Playoff Pick'em counts 25% toward Super Bowl Knockout squares.
+							</p>
+						</div>
+					</If>
+					<If cond={data.playoff_leaderboard_empty == false}>
+						<table class="pickem-standings" aria-labelledby="pickem-playoff-standings">
+							<thead>
+								<tr>
+									<th class="pickem-standings__rank" scope="col" aria-label="Rank">#</th>
+									<th scope="col">Manager</th>
+									<th class="pickem-standings__record" scope="col">Record</th>
+									<th class="pickem-standings__weeks" scope="col">Rounds won</th>
+								</tr>
+							</thead>
+							<tbody>
+								<Each of={data.playoff_leaderboard} as="entry">
+									<LeaderboardRow {...entry}></LeaderboardRow>
+								</Each>
+							</tbody>
+						</table>
+						<p class="scoring-note pickem-standing-order">NFL Weeks 19–22 · Ranked by rounds won, total playoff wins, then best round record.</p>
+					</If>
+					<ul class="pickem-trophies" aria-label="Playoff Pick'em highlights, settled rounds only">
+						<Each of={data.playoff_highlights} as="trophy">
+							<TrophyRow {...trophy}></TrophyRow>
+						</Each>
+					</ul>
+					<p class="scoring-note">
+						<a href="/superbowl" data-gosx-link class="access-link">
+							See Super Bowl Knockout squares allocation →
+						</a>
+					</p>
+				</section>
+			</If>
 			<section class="player-pool">
 				<div class="pool-toolbar">
 					<div>
 						<span class="section-index">
-							WEEK
-							{data.week}
+							{data.week_label}
+							·
 							LEADERBOARD
 						</span>
 						<h2 id="pickem-week-standings">This week's leaderboard</h2>

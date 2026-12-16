@@ -34,6 +34,30 @@ func (s *Service) schedule() []GameInfo {
 	return source()
 }
 
+// SetPickemScheduleSource attaches the full NFL schedule feed used by Pick'em
+// (regular season plus postseason through Super Bowl). When unset, Pick'em
+// falls back to ScheduleSource so existing fixtures keep working unchanged.
+func (s *Service) SetPickemScheduleSource(source ScheduleSource) {
+	s.poolMu.Lock()
+	s.pickemScheduleFn = source
+	s.poolMu.Unlock()
+}
+
+// pickemScheduleBase returns the Pick'em-specific schedule source when attached,
+// otherwise falling back to schedule().
+func (s *Service) pickemScheduleBase() []GameInfo {
+	s.poolMu.Lock()
+	source := s.pickemScheduleFn
+	if source == nil {
+		source = s.scheduleFn
+	}
+	s.poolMu.Unlock()
+	if source == nil {
+		return nil
+	}
+	return source()
+}
+
 // SetPickemFinalSource attaches the live poller's independently validated
 // game-final results. Those results affect Pick'em grading only; frozen
 // markets and every fantasy-stat consumer continue to use schedule().
@@ -48,14 +72,11 @@ func (s *Service) SetPickemFinalSource(source ScheduleSource) {
 // side-effect-free, and the overlay preserves the source schedule's market
 // fields so the live result can never reprice a frozen Pick'em market.
 func (s *Service) pickemSchedule() []GameInfo {
+	base := s.pickemScheduleBase()
 	s.poolMu.Lock()
-	scheduleSource, finalSource := s.scheduleFn, s.pickemFinalScheduleFn
+	finalSource := s.pickemFinalScheduleFn
 	s.poolMu.Unlock()
-	if scheduleSource == nil {
-		return nil
-	}
-	base := scheduleSource()
-	if finalSource == nil {
+	if len(base) == 0 || finalSource == nil {
 		return base
 	}
 	return overlayPickemLiveFinals(base, finalSource())
@@ -195,6 +216,68 @@ type PickemATSRecord struct {
 
 func validPick(game GameInfo, pick string) bool {
 	return pick == game.Away || pick == game.Home
+}
+
+// IsNFLPlayoff reports whether game belongs to NFL postseason Pick'em (Wild Card
+// through Super Bowl, Weeks 19-22), kept separate from Regular Season Weeks 1-18.
+func (g GameInfo) IsNFLPlayoff() bool {
+	gt := strings.ToUpper(strings.TrimSpace(g.GameType))
+	if gt != "" {
+		return gt != "REG" && gt != "PRE"
+	}
+	return g.Week >= 19
+}
+
+func pickemFilterGames(games []GameInfo, wantPlayoff bool) []GameInfo {
+	out := make([]GameInfo, 0, len(games))
+	for _, game := range games {
+		if game.IsNFLPlayoff() == wantPlayoff {
+			out = append(out, game)
+		}
+	}
+	return out
+}
+
+func pickemRegularSeasonGames(games []GameInfo) []GameInfo {
+	return pickemFilterGames(games, false)
+}
+
+func pickemPlayoffGames(games []GameInfo) []GameInfo {
+	return pickemFilterGames(games, true)
+}
+
+func pickemWeekLabel(week int, weekGames []GameInfo) string {
+	for _, game := range weekGames {
+		switch strings.ToUpper(strings.TrimSpace(game.GameType)) {
+		case "WC":
+			return fmt.Sprintf("WILD CARD · WK %d", week)
+		case "DIV":
+			return fmt.Sprintf("DIVISIONAL · WK %d", week)
+		case "CON":
+			return fmt.Sprintf("CONFERENCE · WK %d", week)
+		case "SB":
+			return fmt.Sprintf("SUPER BOWL · WK %d", week)
+		}
+	}
+	switch week {
+	case 19:
+		return "WILD CARD · WK 19"
+	case 20:
+		return "DIVISIONAL · WK 20"
+	case 21:
+		return "CONFERENCE · WK 21"
+	case 22:
+		return "SUPER BOWL · WK 22"
+	default:
+		return fmt.Sprintf("WEEK %d", week)
+	}
+}
+
+// effectivePlayoffPickemEnteredAt scopes Pick'em obligation tracking to NFL
+// playoff games so regular-season entry does not auto-penalize unentered
+// playoff weeks, and playoff-only entrants remain independent.
+func effectivePlayoffPickemEnteredAt(state PersistedState, owner string, playoffGames []GameInfo) time.Time {
+	return legacyPickemEnteredAt(playoffGames, state.Pickems[owner])
 }
 
 // legacyPickemEnteredAt is the deterministic read-through authority for a
@@ -337,7 +420,7 @@ func (s *Service) PickemRedirectTarget(rawWeek string) string {
 	if raw == "" {
 		return "/pickem"
 	}
-	games := s.schedule()
+	games := s.pickemSchedule()
 	weeks := pickemWeeks(games)
 	if len(weeks) == 0 {
 		if err == nil && parsed > 0 {
@@ -624,6 +707,13 @@ type PickemGamePickView struct {
 // pickemConsensus, the function does not gate on lock state itself;
 // pickemData is the single place that decides when a ledger may be built.
 func (s *Service) pickemGamePickLedger(state PersistedState, game GameInfo, market PickemMarket, allGames []GameInfo, viewerKey string, now time.Time) []PickemGamePickView {
+	return s.pickemGamePickLedgerWithEntered(state, game, market, allGames, effectivePickemEnteredAt, viewerKey, now)
+}
+
+func (s *Service) pickemGamePickLedgerWithEntered(state PersistedState, game GameInfo, market PickemMarket, entryGames []GameInfo, enteredFn func(PersistedState, string, []GameInfo) time.Time, viewerKey string, now time.Time) []PickemGamePickView {
+	if enteredFn == nil {
+		enteredFn = effectivePickemEnteredAt
+	}
 	type ledgerEntry struct {
 		owner string
 		view  PickemGamePickView
@@ -631,7 +721,7 @@ func (s *Service) pickemGamePickLedger(state PersistedState, game GameInfo, mark
 	entries := make([]ledgerEntry, 0, len(state.Pickems))
 	for owner, picks := range state.Pickems {
 		pick := picks[game.ID]
-		enteredAt := effectivePickemEnteredAt(state, owner, allGames)
+		enteredAt := enteredFn(state, owner, entryGames)
 		valid := validPick(game, pick)
 		if !valid && !pickemGameIsObligation(game, enteredAt) {
 			continue
@@ -849,24 +939,23 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 	viewerKey, _ := s.pickemViewerKeyForState(r, state)
 	currentWeek := pickemWeekForSchedule(allGames, now, state.Schedule)
 	weeks := pickemWeeks(allGames)
-	// Item 12 (2026-08-31 post-wave audit): weeks is otherwise the raw NFL
-	// schedule mirror's own week list (up to 18 weeks), regardless of how
-	// many weeks THIS league's own published season schedule actually
-	// offers (state.Schedule, commonly 14 via defaultScheduleWeeks in
-	// admin.go) — the same /matchups-vs-/team gap item 6 already closed
-	// for the Team terminal (teamWeekOptions, lineup_deadline.go), applied
-	// here to /pickem's own week selector. Once this league HAS published
-	// its own season, /pickem's week list narrows to exactly those weeks,
-	// matching /matchups' own rule (MatchupsData, seasonScheduleWeeks).
-	// Before a fantasy schedule exists, pick'em still needs to work off
-	// the raw NFL mirror alone — picking game winners does not require a
-	// drawn fantasy schedule — so that case (weeks stays the NFL mirror's
-	// own list) is unchanged.
-	if state.Schedule != nil && len(state.Schedule.Weeks) > 0 {
+	// While the regular season still has open weeks, limit /pickem's week
+	// selector to the published fantasy schedule (plus any published playoff
+	// weeks). Once every regular-season week is final, Pick'em continues
+	// through the remaining NFL calendar weeks (15-18) instead of clamping
+	// to Weeks 1-14 and bouncing back to Week 1.
+	if state.Schedule != nil && len(state.Schedule.Weeks) > 0 && !scheduleHasAllFinalWeeks(state.Schedule) {
 		if published := seasonScheduleWeeks(*state.Schedule); len(published) > 0 {
+			allowed := make(map[int]bool, len(published)+4)
+			for _, week := range published {
+				allowed[week] = true
+			}
+			for _, week := range playoffWeeksForState(state.Playoffs) {
+				allowed[week] = true
+			}
 			filtered := make([]int, 0, len(weeks))
 			for _, week := range weeks {
-				if containsInt(published, week) {
+				if allowed[week] {
 					filtered = append(filtered, week)
 				}
 			}
@@ -875,7 +964,11 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 	}
 	hasWeeks := len(weeks) > 0
 	if hasWeeks && !containsInt(weeks, currentWeek) {
-		currentWeek = weeks[0]
+		if currentWeek > weeks[len(weeks)-1] {
+			currentWeek = weeks[len(weeks)-1]
+		} else {
+			currentWeek = weeks[0]
+		}
 	}
 	week := currentWeek
 	weekNotice := ""
@@ -893,17 +986,20 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 			week = parsed
 		}
 	}
+	weekGames := gamesInWeek(allGames, week)
+	sortGamesByKickoff(weekGames)
+	regGames := pickemRegularSeasonGames(allGames)
+	playoffGames := pickemPlayoffGames(allGames)
+	isPlayoffWeek := week >= 19 || (len(weekGames) > 0 && weekGames[0].IsNFLPlayoff())
+	weekLabel := pickemWeekLabel(week, weekGames)
 	weekOptions := make([]map[string]any, 0, len(weeks))
 	for _, w := range weeks {
 		weekOptions = append(weekOptions, map[string]any{
 			"value":    strconv.Itoa(w),
-			"label":    fmt.Sprintf("WEEK %d", w),
+			"label":    pickemWeekLabel(w, gamesInWeek(allGames, w)),
 			"selected": w == week,
 		})
 	}
-
-	weekGames := gamesInWeek(allGames, week)
-	sortGamesByKickoff(weekGames)
 	liveStatus, hasLiveStatus := s.liveStatusForWeek(week)
 	previousWeekHref, nextWeekHref := "", ""
 	hasPreviousWeek, hasNextWeek := false, false
@@ -932,7 +1028,16 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 	}
 
 	viewerPicks := state.Pickems[viewerKey]
-	viewerEnteredAt := effectivePickemEnteredAt(state, viewerKey, allGames)
+	regEnteredAt := effectivePickemEnteredAt(state, viewerKey, regGames)
+	playoffEnteredAt := effectivePlayoffPickemEnteredAt(state, viewerKey, playoffGames)
+	viewerEnteredAt := regEnteredAt
+	weekEntryGames := regGames
+	weekEnteredFn := effectivePickemEnteredAt
+	if isPlayoffWeek {
+		viewerEnteredAt = playoffEnteredAt
+		weekEntryGames = playoffGames
+		weekEnteredFn = effectivePlayoffPickemEnteredAt
+	}
 	pickedCount, unpickedCount := 0, 0
 	openCount, finalCount, voidCount := 0, 0, 0
 	games := make([]PickemGameRow, 0, len(weekGames))
@@ -963,7 +1068,7 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 			// rule consensus follows, and it stays open from then on --
 			// this is what makes a past week's sheet a permanent record
 			// rather than an expired form.
-			ledger = s.pickemGamePickLedger(state, game, market, allGames, viewerKey, now)
+			ledger = s.pickemGamePickLedgerWithEntered(state, game, market, weekEntryGames, weekEnteredFn, viewerKey, now)
 			for index := range ledger {
 				entry := &ledger[index]
 				if entry.HasPick {
@@ -1018,9 +1123,11 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 		})
 	}
 
-	seasonHighlights, standings := s.pickemSeasonHighlights(state, allGames, now)
-	seasonLeaderboard := s.pickemLeaderboard(state, allGames, allGames, now, standings)
-	weekLeaderboard := s.pickemLeaderboard(state, weekGames, allGames, now, nil)
+	seasonHighlights, standings := s.pickemSeasonHighlights(state, regGames, now)
+	seasonLeaderboard := s.pickemLeaderboardWithEntered(state, regGames, regGames, effectivePickemEnteredAt, now, standings)
+	playoffHighlights, playoffStandings := s.pickemPlayoffHighlights(state, playoffGames, now)
+	playoffLeaderboard := s.pickemLeaderboardWithEntered(state, playoffGames, playoffGames, effectivePlayoffPickemEnteredAt, now, playoffStandings)
+	weekLeaderboard := s.pickemLeaderboardWithEntered(state, weekGames, weekEntryGames, weekEnteredFn, now, nil)
 
 	// A week whose last game has gone final is a closed book: the sheet
 	// stops being a form and starts being the record. weekSettled drives
@@ -1045,9 +1152,16 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 	}
 	weekWinnerNames, weekWinnerRecord, hasWeekWinner := pickemWeekWinner(weekLeaderboard)
 
-	seasonRecord := tallyPicks(allGames, state.PickemMarkets, viewerPicks, viewerEnteredAt, now)
+	seasonRecord := tallyPicks(regGames, state.PickemMarkets, viewerPicks, regEnteredAt, now)
+	playoffRecord := tallyPicks(playoffGames, state.PickemMarkets, viewerPicks, playoffEnteredAt, now)
 	weekRecord := tallyPicks(weekGames, state.PickemMarkets, viewerPicks, viewerEnteredAt, now)
-	streak := pickemStreak(allGames, state.PickemMarkets, viewerPicks, viewerEnteredAt, now)
+	seasonStreak := pickemStreak(regGames, state.PickemMarkets, viewerPicks, regEnteredAt, now)
+	playoffStreak := pickemStreak(playoffGames, state.PickemMarkets, viewerPicks, playoffEnteredAt, now)
+	streak := seasonStreak
+	if isPlayoffWeek {
+		streak = playoffStreak
+	}
+	showPlayoffBoard := len(playoffGames) > 0 || scheduleHasAllFinalWeeks(state.Schedule)
 	notEntered := s.pickemNotEnteredNames(state)
 	viewer := s.viewerForSnapshot(r, state)
 	liveScoreNote := "Live ATS standings are provisional. Records settle when games are final."
@@ -1069,6 +1183,10 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 		// signed-in, unlinked account to do the one thing it had done.
 		"public_entry":       s.publicEntryDataForViewerState(r, viewer, state),
 		"week":               week,
+		"week_label":         weekLabel,
+		"is_playoff_week":    isPlayoffWeek,
+		"has_playoff_games":  len(playoffGames) > 0,
+		"show_playoff_board": showPlayoffBoard,
 		"current_week":       currentWeek,
 		"is_current_week":    week == currentWeek,
 		"has_prev_week":      hasPreviousWeek,
@@ -1093,27 +1211,37 @@ func (s *Service) pickemData(r *http.Request) map[string]any {
 		"week_winner_record": weekWinnerRecord,
 		"has_week_winner":    hasWeekWinner,
 		"record": map[string]any{
-			"week_correct":   weekRecord.Wins,
-			"week_total":     weekRecord.Wins + weekRecord.Losses,
-			"week_wins":      weekRecord.Wins,
-			"week_losses":    weekRecord.Losses,
-			"season_correct": seasonRecord.Wins,
-			"season_total":   seasonRecord.Wins + seasonRecord.Losses,
-			"season_wins":    seasonRecord.Wins,
-			"season_losses":  seasonRecord.Losses,
-			"has_record":     seasonRecord.Participated,
-			"streak":         streak,
-			"has_streak":     streak > 0,
+			"week_correct":       weekRecord.Wins,
+			"week_total":         weekRecord.Wins + weekRecord.Losses,
+			"week_wins":          weekRecord.Wins,
+			"week_losses":        weekRecord.Losses,
+			"season_correct":     seasonRecord.Wins,
+			"season_total":       seasonRecord.Wins + seasonRecord.Losses,
+			"season_wins":        seasonRecord.Wins,
+			"season_losses":      seasonRecord.Losses,
+			"has_record":         seasonRecord.Participated,
+			"playoff_correct":    playoffRecord.Wins,
+			"playoff_total":      playoffRecord.Wins + playoffRecord.Losses,
+			"playoff_wins":       playoffRecord.Wins,
+			"playoff_losses":     playoffRecord.Losses,
+			"has_playoff_record": playoffRecord.Participated,
+			"playoff_streak":     playoffStreak,
+			"has_playoff_streak": playoffStreak > 0,
+			"streak":             streak,
+			"has_streak":         streak > 0,
 		},
-		"leaderboard":            seasonLeaderboard,
-		"leaderboard_empty":      len(seasonLeaderboard) == 0,
-		"season_highlights":      seasonHighlights,
-		"not_entered_names":      strings.Join(notEntered, ", "),
-		"not_entered_count":      len(notEntered),
-		"has_not_entered":        len(notEntered) > 0,
-		"week_leaderboard":       weekLeaderboard,
-		"week_leaderboard_empty": len(weekLeaderboard) == 0,
-		"league":                 s.leagueMapForSnapshot(r, state),
+		"leaderboard":               seasonLeaderboard,
+		"leaderboard_empty":         len(seasonLeaderboard) == 0,
+		"season_highlights":         seasonHighlights,
+		"playoff_leaderboard":       playoffLeaderboard,
+		"playoff_leaderboard_empty": len(playoffLeaderboard) == 0,
+		"playoff_highlights":        playoffHighlights,
+		"not_entered_names":         strings.Join(notEntered, ", "),
+		"not_entered_count":         len(notEntered),
+		"has_not_entered":           len(notEntered) > 0,
+		"week_leaderboard":          weekLeaderboard,
+		"week_leaderboard_empty":    len(weekLeaderboard) == 0,
+		"league":                    s.leagueMapForSnapshot(r, state),
 	}
 }
 
@@ -1184,9 +1312,16 @@ func assignSharedRanks(out []PickemLeaderboardEntry) {
 // pickemLeaderboard uses settled weekly standings for the season board and
 // ATS wins for a single week's board.
 func (s *Service) pickemLeaderboard(state PersistedState, games, entryGames []GameInfo, now time.Time, standings map[string]pickemSeasonStanding) []PickemLeaderboardEntry {
+	return s.pickemLeaderboardWithEntered(state, games, entryGames, effectivePickemEnteredAt, now, standings)
+}
+
+func (s *Service) pickemLeaderboardWithEntered(state PersistedState, games, entryGames []GameInfo, enteredFn func(PersistedState, string, []GameInfo) time.Time, now time.Time, standings map[string]pickemSeasonStanding) []PickemLeaderboardEntry {
+	if enteredFn == nil {
+		enteredFn = effectivePickemEnteredAt
+	}
 	tallies := make(map[string]PickemATSRecord)
 	for owner, picks := range state.Pickems {
-		enteredAt := effectivePickemEnteredAt(state, owner, entryGames)
+		enteredAt := enteredFn(state, owner, entryGames)
 		if pickemEntryAppliesToAnyGame(games, enteredAt) {
 			tallies[owner] = tallyPicks(games, state.PickemMarkets, picks, enteredAt, now)
 		}
@@ -1330,11 +1465,14 @@ func (s *Service) pickemHomeSummary(r *http.Request, now time.Time) map[string]a
 func (s *Service) pickemHomeSummaryFromSnapshot(r *http.Request, state PersistedState, now time.Time) map[string]any {
 	viewerKey, _ := s.pickemViewerKeyForState(r, state)
 	allGames := s.pickemSchedule()
+	regGames := pickemRegularSeasonGames(allGames)
+	playoffGames := pickemPlayoffGames(allGames)
 	week := s.pickemWeek(allGames, now)
 	weekGames := gamesInWeek(allGames, week)
 
 	picks := state.Pickems[viewerKey]
-	enteredAt := effectivePickemEnteredAt(state, viewerKey, allGames)
+	enteredAt := effectivePickemEnteredAt(state, viewerKey, regGames)
+	playoffEnteredAt := effectivePlayoffPickemEnteredAt(state, viewerKey, playoffGames)
 	gameCount := 0
 	pickedCount := 0
 	openUnpicked := 0
@@ -1361,8 +1499,12 @@ func (s *Service) pickemHomeSummaryFromSnapshot(r *http.Request, state Persisted
 		}
 		lockedUnpicked++
 	}
-	record := tallyPicks(allGames, state.PickemMarkets, picks, enteredAt, now)
-	streak := pickemStreak(allGames, state.PickemMarkets, picks, enteredAt, now)
+	record := tallyPicks(regGames, state.PickemMarkets, picks, enteredAt, now)
+	playoffRecord := tallyPicks(playoffGames, state.PickemMarkets, picks, playoffEnteredAt, now)
+	streak := pickemStreak(regGames, state.PickemMarkets, picks, enteredAt, now)
+	if week >= 19 || (len(weekGames) > 0 && weekGames[0].IsNFLPlayoff()) {
+		streak = pickemStreak(playoffGames, state.PickemMarkets, picks, playoffEnteredAt, now)
+	}
 	nextOpenLockAt := ""
 	if !nextOpenLock.IsZero() {
 		nextOpenLockAt = nextOpenLock.Format(time.RFC3339)
@@ -1382,6 +1524,9 @@ func (s *Service) pickemHomeSummaryFromSnapshot(r *http.Request, state Persisted
 		"season_wins":           record.Wins,
 		"season_losses":         record.Losses,
 		"has_record":            record.Participated,
+		"playoff_wins":          playoffRecord.Wins,
+		"playoff_losses":        playoffRecord.Losses,
+		"has_playoff_record":    playoffRecord.Participated,
 		"streak":                streak,
 		"has_streak":            streak > 0,
 		"has_games_this_week":   len(weekGames) > 0,

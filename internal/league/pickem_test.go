@@ -182,6 +182,226 @@ func TestPickemDataLimitsWeekSelectorToPublishedSeasonSchedule(t *testing.T) {
 	}
 }
 
+func TestPickemDataContinuesIntoWeek15AfterRegularSeasonFinal(t *testing.T) {
+	service := newTestService(t, true)
+	week1Kickoff := time.Date(2026, 9, 10, 20, 20, 0, 0, time.UTC)
+	now := week1Kickoff.Add(14 * 7 * 24 * time.Hour) // Week 15 window, after Week 14 MNF
+	service.now = func() time.Time { return now }
+
+	schedule, err := GenerateSchedule(ScheduleParams{
+		Season:    2026,
+		TeamIDs:   teamIDList(service.teams),
+		StartWeek: 1,
+		Weeks:     14,
+		Seed:      73,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for wi := range schedule.Weeks {
+		for mi := range schedule.Weeks[wi].Matchups {
+			schedule.Weeks[wi].Matchups[mi].Final = true
+			schedule.Weeks[wi].Matchups[mi].HomeScore = 100
+			schedule.Weeks[wi].Matchups[mi].AwayScore = 90
+		}
+	}
+	if err := service.store.SetSchedule(schedule); err != nil {
+		t.Fatal(err)
+	}
+
+	games := make([]GameInfo, 0, 18)
+	for week := 1; week <= 18; week++ {
+		kickoff := week1Kickoff.Add(time.Duration(week-1) * 7 * 24 * time.Hour)
+		games = append(games, GameInfo{
+			ID:                fmt.Sprintf("g-week%d", week),
+			Week:              week,
+			Kickoff:           kickoff,
+			Final:             week <= 14,
+			Away:              "BUF",
+			Home:              "MIA",
+			SpreadLinePresent: true,
+		})
+	}
+	service.SetScheduleSource(func() []GameInfo { return games })
+
+	req, _ := http.NewRequest(http.MethodGet, "/pickem", nil)
+	data := service.PickemData(req)
+	if data["week"] != 15 {
+		t.Fatalf("PickemData default week after closed Week 14 = %v, want 15", data["week"])
+	}
+	weekOptions, ok := data["week_options"].([]map[string]any)
+	if !ok || len(weekOptions) != 18 {
+		t.Fatalf("week_options = %d entries, want 18 (Weeks 1-18 once regular season closes)", len(weekOptions))
+	}
+
+	req15, _ := http.NewRequest(http.MethodGet, "/pickem?week=15", nil)
+	data15 := service.PickemData(req15)
+	if data15["has_week_notice"] == true {
+		t.Fatalf("week=15 after closed Week 14 unexpectedly emitted notice: %v", data15["week_notice"])
+	}
+	if data15["week"] != 15 {
+		t.Fatalf("week=15 returned week=%v, want 15", data15["week"])
+	}
+
+	// While regular season still has open weeks but calendarWeek exceeds the last
+	// published week, clamp to the last published week instead of Week 1.
+	openSchedule := schedule
+	openSchedule.Weeks = append([]ScheduleWeek(nil), schedule.Weeks...)
+	openMatchups := append([]LeagueMatchup(nil), openSchedule.Weeks[13].Matchups...)
+	openMatchups[0].Final = false
+	openSchedule.Weeks[13].Matchups = openMatchups
+	if err := service.store.SetSchedule(openSchedule); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate pickemWeekForSchedule yielding > 14 by testing an unclosed 10-week schedule while in week 15.
+	shortSchedule, err := GenerateSchedule(ScheduleParams{
+		Season:    2026,
+		TeamIDs:   teamIDList(service.teams),
+		StartWeek: 1,
+		Weeks:     10,
+		Seed:      11,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for wi := 0; wi < 9; wi++ {
+		for mi := range shortSchedule.Weeks[wi].Matchups {
+			shortSchedule.Weeks[wi].Matchups[mi].Final = true
+		}
+	}
+	// Mark week 10 final while leaving week 1 open so scheduleHasAllFinalWeeks is false and current=1 -> calendar=15?
+	// No: leave week 1 open, so currentScheduleWeek = 1. Instead test clamp directly:
+	if err := service.store.SetSchedule(shortSchedule); err != nil {
+		t.Fatal(err)
+	}
+	req11, _ := http.NewRequest(http.MethodGet, "/pickem?week=11", nil)
+	data11 := service.PickemData(req11)
+	if data11["week"] != 10 {
+		t.Fatalf("expected fallback to currentWeek 10, got %v", data11["week"])
+	}
+}
+
+func TestPickemPlayoffWeeksSeparateFromRegularSeasonAndFreezeAtFirstPlayoffKickoff(t *testing.T) {
+	eastern := easternTestLocation(t)
+	svc := newTestService(t, true)
+	if _, _, err := svc.store.AssignMember("alice@example.com", "Alice"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.store.AssignMember("bob@example.com", "Bob"); err != nil {
+		t.Fatal(err)
+	}
+
+	regKickoff := time.Date(2026, 9, 13, 13, 0, 0, 0, eastern)
+	wcSatKickoff := time.Date(2027, 1, 9, 16, 30, 0, 0, eastern)
+	sbKickoff := time.Date(2027, 2, 14, 18, 30, 0, 0, eastern)
+
+	// Schedule closed through Week 14 so Pick'em spans through Week 22.
+	schedule, err := GenerateSchedule(ScheduleParams{
+		Season:    2026,
+		TeamIDs:   teamIDList(svc.teams),
+		StartWeek: 1,
+		Weeks:     14,
+		Seed:      7,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for wi := range schedule.Weeks {
+		for mi := range schedule.Weeks[wi].Matchups {
+			schedule.Weeks[wi].Matchups[mi].Final = true
+		}
+	}
+	if err := svc.store.SetSchedule(schedule); err != nil {
+		t.Fatal(err)
+	}
+
+	games := []GameInfo{
+		{ID: "reg-1", Week: 1, GameType: "REG", Kickoff: regKickoff, Away: "BUF", Home: "MIA", AwayScore: 28, HomeScore: 14, Final: true, ScoresPresent: true, SpreadLinePresent: true, SpreadLineTenths: 35, SourceObservedAt: regKickoff.Add(-7 * 24 * time.Hour)},
+		{ID: "reg-18", Week: 18, GameType: "REG", Kickoff: regKickoff.Add(17 * 7 * 24 * time.Hour), Away: "KC", Home: "DEN", AwayScore: 24, HomeScore: 10, Final: true, ScoresPresent: true, SpreadLinePresent: true, SpreadLineTenths: 35, SourceObservedAt: regKickoff},
+		{ID: "wc-1", Week: 19, GameType: "WC", Kickoff: wcSatKickoff, Away: "BAL", Home: "PIT", AwayScore: 31, HomeScore: 17, Final: true, ScoresPresent: true, SpreadLinePresent: true, SpreadLineTenths: 35, SourceObservedAt: wcSatKickoff.Add(-2 * time.Hour)},
+		{ID: "sb-1", Week: 22, GameType: "SB", Kickoff: sbKickoff, Away: "BUF", Home: "SF", SpreadLinePresent: true, SpreadLineTenths: 15, SourceObservedAt: sbKickoff.Add(-24 * time.Hour)},
+	}
+	// Separate PickemScheduleSource includes WC/SB while ScheduleSource can stay REG-only.
+	svc.SetScheduleSource(func() []GameInfo { return games[:2] })
+	svc.SetPickemScheduleSource(func() []GameInfo { return games })
+
+	// Verify playoff week market lock uses Saturday WC kickoff (not preceding Thursday 8:15 PM ET).
+	if got := pickemWeekMarketLock([]GameInfo{games[2]}, eastern); !got.Equal(wcSatKickoff) {
+		t.Fatalf("WC market lock = %v, want first playoff kickoff %v", got, wcSatKickoff)
+	}
+
+	now := sbKickoff.Add(-2 * time.Hour)
+	svc.now = func() time.Time { return now }
+	if err := svc.pickemMarketTick(now); err != nil {
+		t.Fatal(err)
+	}
+
+	// Alice played both Regular Season and Playoffs; Bob ONLY played Regular Season.
+	if err := svc.store.SetPickem("alice@example.com", "reg-1", "BUF", regKickoff.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.store.SetPickem("alice@example.com", "reg-18", "KC", regKickoff.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.store.SetPickem("alice@example.com", "wc-1", "BAL", wcSatKickoff.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.store.SetPickem("bob@example.com", "reg-1", "BUF", regKickoff.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.store.SetPickem("bob@example.com", "reg-18", "DEN", regKickoff.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/pickem?week=22", nil)
+	req.Header.Set("X-Test-User", "alice@example.com|Alice")
+	// Use TestAuth proxy if active, or look up via state/headers directly using demo fallback:
+	_ = req
+	// Inspect PickemData as Alice by setting X-Test-User disabled -> instead inspect via store/service helper with CurrentUser hook?
+	// Check how test user authenticates in pickem_test.go or use direct viewer key check:
+	state := svc.store.Snapshot()
+	if got := pickemWeekLabel(22, []GameInfo{games[3]}); got != "SUPER BOWL · WK 22" {
+		t.Fatalf("week 22 label = %q, want SUPER BOWL · WK 22", got)
+	}
+	if got := pickemWeekLabel(19, []GameInfo{games[2]}); got != "WILD CARD · WK 19" {
+		t.Fatalf("week 19 label = %q, want WILD CARD · WK 19", got)
+	}
+
+	regGames := pickemRegularSeasonGames(games)
+	playGames := pickemPlayoffGames(games)
+	aliceReg := tallyPicks(regGames, state.PickemMarkets, state.Pickems["alice@example.com"], effectivePickemEnteredAt(state, "alice@example.com", regGames), now)
+	alicePlay := tallyPicks(playGames, state.PickemMarkets, state.Pickems["alice@example.com"], effectivePlayoffPickemEnteredAt(state, "alice@example.com", playGames), now)
+	bobPlay := tallyPicks(playGames, state.PickemMarkets, state.Pickems["bob@example.com"], effectivePlayoffPickemEnteredAt(state, "bob@example.com", playGames), now)
+
+	if aliceReg.Wins != 2 || aliceReg.Losses != 0 {
+		t.Fatalf("Alice regular season record = %+v, want 2-0 (playoffs must not leak into regular season)", aliceReg)
+	}
+	if alicePlay.Wins != 1 || alicePlay.Losses != 0 {
+		t.Fatalf("Alice playoff record = %+v, want 1-0", alicePlay)
+	}
+	if bobPlay.Participated || bobPlay.Wins != 0 || bobPlay.Losses != 0 {
+		t.Fatalf("Bob unentered playoffs record = %+v, want non-participating 0-0 (no missed-loss penalty)", bobPlay)
+	}
+
+	// Verify PickemData output separates regular vs playoff leaderboards and exposes Week 22.
+	dataReq, _ := http.NewRequest(http.MethodGet, "/pickem?week=22", nil)
+	data := svc.PickemData(dataReq)
+	if data["week"] != 22 || data["week_label"] != "SUPER BOWL · WK 22" || data["is_playoff_week"] != true {
+		t.Fatalf("PickemData week 22 fields wrong: week=%v label=%v playoff=%v", data["week"], data["week_label"], data["is_playoff_week"])
+	}
+	regBoard, _ := data["leaderboard"].([]PickemLeaderboardEntry)
+	playBoard, _ := data["playoff_leaderboard"].([]PickemLeaderboardEntry)
+	if len(regBoard) != 2 {
+		t.Fatalf("regular leaderboard len = %d, want 2 (Alice + Bob)", len(regBoard))
+	}
+	if len(playBoard) != 1 || playBoard[0].Record != "1-0" {
+		t.Fatalf("playoff leaderboard = %+v, want 1 entrant (Alice 1-0 only)", playBoard)
+	}
+	if regBoard[0].Record != "2-0" {
+		t.Fatalf("regular leaderboard leader = %+v, want 2-0 (separate from 1-0 playoff)", regBoard[0])
+	}
+}
+
 func TestPickemDataShape(t *testing.T) {
 	service := newTestService(t, true) // demo mode: viewer key is "demo-guest"
 	now := time.Now()

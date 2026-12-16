@@ -145,6 +145,32 @@ type PlayoffDFSEntry struct {
 	UpdatedAt time.Time         `json:"updated_at"`
 }
 
+// SuperBowlQuarterScore holds one recorded Super Bowl box score milestone
+// ("q1", "q2", "q3", "final"). Set separates an explicit 0-0 score from unset.
+type SuperBowlQuarterScore struct {
+	Away int  `json:"away"`
+	Home int  `json:"home"`
+	Set  bool `json:"set"`
+}
+
+// SuperBowlKnockoutState persists the 10x10 Super Bowl Knockout (Squares)
+// board whose 100 squares are distributed across all league members from the
+// combined four-contest standings (Pick'em, Fantasy Reg, Fantasy Playoffs, DFS).
+type SuperBowlKnockoutState struct {
+	Status            string                           `json:"status"` // "preview" | "open" | "locked" | "final"
+	FrozenAllocations map[string]int                   `json:"frozenAllocations,omitempty"`
+	Squares           map[string]string                `json:"squares,omitempty"` // "0".."99" -> canonical owner email
+	AwayDigits        []int                            `json:"awayDigits,omitempty"`
+	HomeDigits        []int                            `json:"homeDigits,omitempty"`
+	AwayTeam          string                           `json:"awayTeam,omitempty"`
+	HomeTeam          string                           `json:"homeTeam,omitempty"`
+	DigitSeed         int64                            `json:"digitSeed,omitempty"`
+	QuarterScores     map[string]SuperBowlQuarterScore `json:"quarterScores,omitempty"`
+	OpenedAt          time.Time                        `json:"openedAt,omitzero"`
+	LockedAt          time.Time                        `json:"lockedAt,omitzero"`
+	UpdatedAt         time.Time                        `json:"updatedAt,omitzero"`
+}
+
 // PlayoffDFSGame is one real NFL game in a Playoff DFS slate, supplied by
 // the Playoff DFS source (the BlitzGame precedent in blitz.go).
 type PlayoffDFSGame struct {
@@ -194,6 +220,7 @@ type PlayoffDFSSource func() PlayoffDFSSnapshot
 type GameInfo struct {
 	ID                string
 	Week              int
+	GameType          string // "REG", "WC", "DIV", "CON", "SB"
 	Kickoff           time.Time
 	Away              string // team abbreviation
 	Home              string
@@ -331,6 +358,7 @@ type PersistedState struct {
 	// schema-version or SQL migration change is needed. The store
 	// normalizes it in load/NewStore/cloneState.
 	PlayoffDFSEntries map[string]map[string]PlayoffDFSEntry `json:"playoff_dfs_entries,omitempty"`
+	SuperBowlKnockout *SuperBowlKnockoutState               `json:"superbowlKnockout,omitempty"`
 
 	// Clock state. Zero values mean: no clock armed, not paused, env
 	// default duration. Old state files decode to exactly that, so the

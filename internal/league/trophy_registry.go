@@ -154,7 +154,8 @@ type trophyTeamWeek struct {
 }
 
 func (s *Service) trophyContext(state PersistedState, now time.Time) *trophyContext {
-	c := &trophyContext{service: s, state: state, now: now, roster: CurrentRoster(), games: s.pickemSchedule(), evidence: map[int][]trophyTeamWeek{}}
+	regGames := pickemRegularSeasonGames(s.pickemSchedule())
+	c := &trophyContext{service: s, state: state, now: now, roster: CurrentRoster(), games: regGames, evidence: map[int][]trophyTeamWeek{}}
 	c.legacy = s.fantasyTrophyWins(state)
 	c.settled = pickemSettledWeeks(c.games, state.PickemMarkets)
 	c.pickem = pickemTrophyInputFor(state, c.games, c.settled, now)

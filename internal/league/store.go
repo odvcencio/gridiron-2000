@@ -1933,6 +1933,7 @@ func (s *Store) ResetLeague() error {
 	s.state.PickemMarkets = map[string]PickemMarket{}
 	s.state.BlitzEntries = map[string]map[string]BlitzEntry{}
 	s.state.PlayoffDFSEntries = map[string]map[string]PlayoffDFSEntry{}
+	s.state.SuperBowlKnockout = nil
 	s.state.DraftOrder = []string{}
 	s.state.RosterOverride = nil
 	s.state.TrimmedTeamIDs = []string{}
@@ -2768,6 +2769,52 @@ func (s *Store) PlayoffDFSSetEntry(slate, email string, now time.Time, mutate fu
 		Slots:     copySlots,
 		UpdatedAt: now.UTC(),
 	}
+	if err := s.persistLocked(colScalars); err != nil {
+		if persistDispositionOf(err) == persistNotCommitted {
+			s.state = previous
+			s.dirty = previousDirty
+		}
+		return err
+	}
+	return nil
+}
+
+// MutateSuperBowlKnockout atomically mutates the persisted Super Bowl Knockout
+// board state and persists via colScalars.
+func (s *Store) MutateSuperBowlKnockout(now time.Time, mutate func(*SuperBowlKnockoutState) error) error {
+	if mutate == nil {
+		return fmt.Errorf("super bowl knockout mutate is required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.writeErrorLocked(); err != nil {
+		return err
+	}
+	candidate := cloneSuperBowlKnockout(s.state.SuperBowlKnockout)
+	if candidate == nil {
+		candidate = &SuperBowlKnockoutState{
+			Status:            SuperBowlStatusPreview,
+			FrozenAllocations: map[string]int{},
+			Squares:           map[string]string{},
+			QuarterScores:     map[string]SuperBowlQuarterScore{},
+		}
+	}
+	if candidate.FrozenAllocations == nil {
+		candidate.FrozenAllocations = map[string]int{}
+	}
+	if candidate.Squares == nil {
+		candidate.Squares = map[string]string{}
+	}
+	if candidate.QuarterScores == nil {
+		candidate.QuarterScores = map[string]SuperBowlQuarterScore{}
+	}
+	if err := mutate(candidate); err != nil {
+		return err
+	}
+	candidate.UpdatedAt = now.UTC()
+	previous := cloneState(s.state)
+	previousDirty := s.dirty
+	s.state.SuperBowlKnockout = candidate
 	if err := s.persistLocked(colScalars); err != nil {
 		if persistDispositionOf(err) == persistNotCommitted {
 			s.state = previous
@@ -4987,6 +5034,7 @@ func cloneState(in PersistedState) PersistedState {
 		PickemMarkets:           make(map[string]PickemMarket, len(in.PickemMarkets)),
 		BlitzEntries:            make(map[string]map[string]BlitzEntry, len(in.BlitzEntries)),
 		PlayoffDFSEntries:       make(map[string]map[string]PlayoffDFSEntry, len(in.PlayoffDFSEntries)),
+		SuperBowlKnockout:       cloneSuperBowlKnockout(in.SuperBowlKnockout),
 		ClockDeadline:           in.ClockDeadline,
 		ClockPaused:             in.ClockPaused,
 		ClockRemainingSec:       in.ClockRemainingSec,

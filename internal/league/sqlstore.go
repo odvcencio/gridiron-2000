@@ -748,6 +748,7 @@ const (
 	kvNotificationOutbox      = "notification_outbox"
 	kvFinalGameStats          = "final_game_stats"
 	kvPlayoffDFSEntries       = "playoff_dfs_entries"
+	kvSuperBowlKnockout       = "superbowl_knockout"
 )
 
 // scheduleHeader is the SeasonSchedule minus its weeks: the part that has
@@ -846,6 +847,9 @@ var collectionSpecs = [collectionCount]collectionSpec{
 			}
 			if len(st.PlayoffDFSEntries) > 0 {
 				put(kvPlayoffDFSEntries, sink.jsonValue(st.PlayoffDFSEntries))
+			}
+			if st.SuperBowlKnockout != nil {
+				put(kvSuperBowlKnockout, sink.jsonValue(st.SuperBowlKnockout))
 			}
 		},
 	},
@@ -1607,6 +1611,13 @@ func loadStateFromDBMode(db *sql.DB, repairIdentity bool) (PersistedState, error
 		if err := json.Unmarshal([]byte(raw), &state.PlayoffDFSEntries); err != nil {
 			return state, fmt.Errorf("kv %s: %w", kvPlayoffDFSEntries, err)
 		}
+	}
+	if raw, ok := scalars[kvSuperBowlKnockout]; ok {
+		var sb SuperBowlKnockoutState
+		if err := json.Unmarshal([]byte(raw), &sb); err != nil {
+			return state, fmt.Errorf("kv %s: %w", kvSuperBowlKnockout, err)
+		}
+		state.SuperBowlKnockout = &sb
 	}
 	if raw, ok := scalars[kvTrimmedTeamIDs]; ok {
 		var trimmed []string

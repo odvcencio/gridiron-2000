@@ -140,8 +140,9 @@ type Service struct {
 	// poolCache.version — see ResolveLivePlayer.
 	liveNameVersion int64
 	liveNameIndex   map[string][]Player
-	poolStatusFn    PoolStatusSource
-	scheduleFn      ScheduleSource
+	poolStatusFn     PoolStatusSource
+	scheduleFn       ScheduleSource
+	pickemScheduleFn ScheduleSource
 	// pickemFinalScheduleFn supplies validated whole-game results from the
 	// live-score poller. It is read only by Pick'em projections; the generic
 	// schedule remains the canonical market/stat source.

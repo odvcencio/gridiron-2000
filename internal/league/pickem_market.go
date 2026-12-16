@@ -22,9 +22,17 @@ func pickemWeekMarketLock(games []GameInfo, eastern *time.Location) time.Time {
 		eastern, _ = cachedLoadLocation("America/New_York")
 	}
 	var earliest, firstThursday time.Time
+	allPlayoff := false
+	seenKickoff := false
 	for _, game := range games {
 		if game.Kickoff.IsZero() {
 			continue
+		}
+		if !seenKickoff {
+			allPlayoff = game.IsNFLPlayoff()
+			seenKickoff = true
+		} else if !game.IsNFLPlayoff() {
+			allPlayoff = false
 		}
 		local := game.Kickoff.In(eastern)
 		if earliest.IsZero() || local.Before(earliest) {
@@ -33,6 +41,9 @@ func pickemWeekMarketLock(games []GameInfo, eastern *time.Location) time.Time {
 		if local.Weekday() == time.Thursday && (firstThursday.IsZero() || local.Before(firstThursday)) {
 			firstThursday = local
 		}
+	}
+	if allPlayoff && !earliest.IsZero() {
+		return earliest
 	}
 	if !firstThursday.IsZero() {
 		return firstThursday
@@ -176,7 +187,7 @@ func (s *Service) pickemMarketTick(now time.Time) error {
 	if err != nil {
 		eastern = time.UTC
 	}
-	games := s.schedule()
+	games := s.pickemScheduleBase()
 	if err := s.store.ReconcilePickemMarkets(now, games, eastern); err != nil {
 		return err
 	}

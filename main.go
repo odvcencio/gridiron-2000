@@ -463,6 +463,14 @@ func fantasyPlayerSource(pool *fantasy.Service) league.PlayerSource {
 // are Eastern. Final follows actual result/score presence, never elapsed time,
 // and a missing spread remains distinct from a real pick'em line of zero.
 func leagueScheduleSource(stats *openstats.Service) league.ScheduleSource {
+	return leagueFilteredScheduleSource(stats, leagueGamesFromScheduleSnapshot)
+}
+
+func leaguePickemScheduleSource(stats *openstats.Service) league.ScheduleSource {
+	return leagueFilteredScheduleSource(stats, leaguePickemGamesFromScheduleSnapshot)
+}
+
+func leagueFilteredScheduleSource(stats *openstats.Service, builder func(openstats.ScheduleSnapshot) []league.GameInfo) league.ScheduleSource {
 	var (
 		mu         sync.Mutex
 		cached     []league.GameInfo
@@ -482,7 +490,7 @@ func leagueScheduleSource(stats *openstats.Service) league.ScheduleSource {
 		mu.Unlock()
 
 		snap := stats.ScheduleSnapshot()
-		built := leagueGamesFromScheduleSnapshot(snap)
+		built := builder(snap)
 
 		mu.Lock()
 		cached = built

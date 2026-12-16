@@ -691,9 +691,10 @@ var actionRouteLabels = map[string]string{
 	"/help":           "Open the Help center",
 	"/help/roles-primary-co-manager-and-commissioner": "Open the roles topic",
 	"/pickem":   "Open Pick'em",
-	"/playoffs": "Open Playoffs",
-	"/dfs":      "Open Playoff Blitz",
-	"/players":  "Open the Player pool",
+	"/playoffs":  "Open Playoffs",
+	"/dfs":       "Open Playoff Blitz",
+	"/superbowl": "Open Super Bowl Knockout",
+	"/players":   "Open the Player pool",
 	"/team":    "Open the Team terminal",
 	"/trades":  "Open Trades",
 }

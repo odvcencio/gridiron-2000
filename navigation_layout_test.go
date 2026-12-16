@@ -375,20 +375,21 @@ func expectedNavigationGroups(viewer navigationViewerFixture) []renderedNavigati
 	}
 	gameDay = append(gameDay, "/blitz|"+railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 11))+"Preseason Blitz")
 	gameDay = append(gameDay, "/dfs|"+railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 12))+"Playoff Blitz")
+	gameDay = append(gameDay, "/superbowl|"+railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 13))+"Super Bowl Knockout")
 	groups := []renderedNavigationGroup{
 		{Name: "today", Links: []string{"/|01 Home", "/pickem|02 Pick'em", "/matchups|03 Matchups", "/playoffs|04 Playoffs"}},
 		{Name: "my-team"},
 		{Name: "game-day", Links: gameDay},
 		{Name: "league", Links: []string{
-			"/wire|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 13)) + "Signal Wire",
-			"/activity|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 14)) + "Activity",
-			"/locker|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 15)) + "Locker Room",
-			"/scoring|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 16)) + "Rules & scoring",
-			"/trophies|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 17)) + "Trophies",
+			"/wire|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 14)) + "Signal Wire",
+			"/activity|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 15)) + "Activity",
+			"/locker|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 16)) + "Locker Room",
+			"/scoring|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 17)) + "Rules & scoring",
+			"/trophies|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 18)) + "Trophies",
 		}},
 		{Name: "help", Links: []string{
-			"/guide|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 18)) + "Manager guide",
-			"/help|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 19)) + "Help center",
+			"/guide|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 19)) + "Manager guide",
+			"/help|" + railIndexPrefix(tradesShown, railIndex(viewer.draftComplete, 20)) + "Help center",
 		}},
 	}
 	team := &groups[1].Links
@@ -426,8 +427,8 @@ func expectedNavigationGroups(viewer navigationViewerFixture) []renderedNavigati
 	}
 	if viewer.commissioner {
 		groups = append(groups, renderedNavigationGroup{Name: "commissioner", Links: []string{
-			"/commissioner|" + railIndex(viewer.draftComplete, 20) + " All leagues",
-			"/admin|" + railIndex(viewer.draftComplete, 21) + " League settings",
+			"/commissioner|" + railIndex(viewer.draftComplete, 21) + " All leagues",
+			"/admin|" + railIndex(viewer.draftComplete, 22) + " League settings",
 		}})
 	}
 	return groups

@@ -288,6 +288,13 @@ func pickemWeekWins(in pickemTrophyInput, week int) []trophyWin {
 // pickemTrophyInputFor grades every established entrant over the settled
 // weeks with the same entry instant and frozen markets the leaderboards use.
 func pickemTrophyInputFor(state PersistedState, allGames []GameInfo, weeks []int, now time.Time) pickemTrophyInput {
+	return pickemTrophyInputForEnteredAt(state, allGames, weeks, now, effectivePickemEnteredAt)
+}
+
+func pickemTrophyInputForEnteredAt(state PersistedState, allGames []GameInfo, weeks []int, now time.Time, enteredFn func(PersistedState, string, []GameInfo) time.Time) pickemTrophyInput {
+	if enteredFn == nil {
+		enteredFn = effectivePickemEnteredAt
+	}
 	in := pickemTrophyInput{Contested: make(map[int]int, len(weeks))}
 	type side struct{ away, home int }
 	splits := make(map[string]side)
@@ -319,7 +326,7 @@ func pickemTrophyInputFor(state PersistedState, allGames []GameInfo, weeks []int
 	}
 	sort.Strings(owners)
 	for _, owner := range owners {
-		enteredAt := effectivePickemEnteredAt(state, owner, allGames)
+		enteredAt := enteredFn(state, owner, allGames)
 		entrant := pickemEntrantPicks{Owner: owner}
 		picks := state.Pickems[owner]
 		for _, week := range weeks {
@@ -374,18 +381,35 @@ type PickemTrophy struct {
 	Awarded bool
 }
 
-// pickemSeasonHighlights supplies the trophies and standings from settled weeks.
-func (s *Service) pickemSeasonHighlights(state PersistedState, allGames []GameInfo, now time.Time) ([]PickemTrophy, map[string]pickemSeasonStanding) {
-	weeks := pickemSettledWeeks(allGames, state.PickemMarkets)
+// pickemSeasonHighlights supplies the trophies and standings from settled regular-season weeks.
+func (s *Service) pickemSeasonHighlights(state PersistedState, regGames []GameInfo, now time.Time) ([]PickemTrophy, map[string]pickemSeasonStanding) {
+	return s.pickemHighlightsForGames(state, regGames, effectivePickemEnteredAt, now, map[string]string{})
+}
+
+// pickemPlayoffHighlights supplies the trophies and standings from settled NFL playoff rounds.
+func (s *Service) pickemPlayoffHighlights(state PersistedState, playoffGames []GameInfo, now time.Time) ([]PickemTrophy, map[string]pickemSeasonStanding) {
+	return s.pickemHighlightsForGames(state, playoffGames, effectivePlayoffPickemEnteredAt, now, map[string]string{
+		trophyBestPicker:     "Playoff Pick'em Champion",
+		trophyBestWeek:       "Best Playoff Round",
+		trophyMostWeeklyWins: "Most Playoff Rounds Won",
+	})
+}
+
+func (s *Service) pickemHighlightsForGames(state PersistedState, scopedGames []GameInfo, enteredFn func(PersistedState, string, []GameInfo) time.Time, now time.Time, titleOverrides map[string]string) ([]PickemTrophy, map[string]pickemSeasonStanding) {
+	weeks := pickemSettledWeeks(scopedGames, state.PickemMarkets)
 	var in pickemTrophyInput
 	if len(weeks) > 0 {
-		in = pickemTrophyInputFor(state, allGames, weeks, now)
+		in = pickemTrophyInputForEnteredAt(state, scopedGames, weeks, now, enteredFn)
 	}
 	wins, standings := pickemSeasonWins(in)
 	out := make([]PickemTrophy, 0, 3)
 	for _, kind := range []string{trophyBestPicker, trophyBestWeek, trophyMostWeeklyWins} {
 		def := trophyDefFor(kind)
-		row := PickemTrophy{Label: def.Title, Names: "Not awarded yet", Value: "—", Rule: def.Rule}
+		label := def.Title
+		if override, ok := titleOverrides[kind]; ok && override != "" {
+			label = override
+		}
+		row := PickemTrophy{Label: label, Names: "Not awarded yet", Value: "—", Rule: def.Rule}
 		var names []string
 		for _, w := range wins {
 			if w.Kind == kind {

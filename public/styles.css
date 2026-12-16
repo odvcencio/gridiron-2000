@@ -8865,7 +8865,7 @@ body.is-on-clock .draft-clock-panel {
 
 .pickem-record {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-sm);
   margin-bottom: var(--space-md);
 }
@@ -16611,16 +16611,17 @@ a.skip-link {
     padding-block: 0.25rem;
   }
 
-  /* 21 destinations with Playoffs + Playoff Blitz: tightened rhythm keeps
-     League settings inside the rail at 1440x900 (TestBrowserDesktopRailFitsAt900And800). */
+  /* 22 destinations with Playoffs + Playoff Blitz + Super Bowl Knockout:
+     tightened rhythm keeps League settings inside the rail at 1440x900
+     (TestBrowserDesktopRailFitsAt900And800). */
   .site-rail .navigation-link {
-    min-height: 1.28rem;
-    padding-block: 0.02rem;
-    line-height: 1.2;
+    min-height: 1.2rem;
+    padding-block: 0.01rem;
+    line-height: 1.18;
   }
 
   .site-rail .navigation-group + .navigation-group {
-    padding-top: 0.14rem;
+    padding-top: 0.12rem;
   }
 
   .site-rail .navigation-group__label {
@@ -16631,7 +16632,7 @@ a.skip-link {
 
   .site-rail .navigation-account {
     padding: 0.25rem var(--space-md);
-    min-height: 2.8rem;
+    min-height: 2.6rem;
   }
 
   .site-rail .primary-navigation__groups {
@@ -16646,27 +16647,27 @@ a.skip-link {
    this height, this one layered on top. */
 @media (min-width: 56.25rem) and (max-height: 50rem) {
   .site-rail .navigation-link {
-    min-height: 1.12rem;
+    min-height: 1.06rem;
     padding-block: 0;
-    line-height: 1.12;
+    line-height: 1.08;
   }
 
   .site-rail .primary-navigation__groups {
-    gap: 0.05rem;
-    padding-block: 0.2rem;
+    gap: 0.04rem;
+    padding-block: 0.16rem;
   }
 
   .site-rail .navigation-group + .navigation-group {
-    padding-top: 0.06rem;
+    padding-top: 0.05rem;
   }
 
   .site-rail .navigation-account {
-    min-height: 2.3rem;
-    padding-block: 0.2rem;
+    min-height: 2.2rem;
+    padding-block: 0.16rem;
   }
 
   .site-rail .rail-head {
-    padding: 0.3rem var(--space-md);
+    padding: 0.25rem var(--space-md);
   }
 }
 
@@ -23468,6 +23469,15 @@ body.is-on-clock .draft-command__pill-sentence {
   min-width: 0;
 }
 
+.playoff-matchup__team strong {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.playoff-matchup__team > span {
+  min-width: 0;
+}
+
 .playoff-matchup__seed {
   color: var(--color-text-muted);
   font-size: var(--type-xs);
@@ -23906,4 +23916,197 @@ body.is-on-clock .draft-command__pill-sentence {
   .draft-command__pill-caret {
     padding-inline: var(--space-xs);
   }
+}
+
+/* ===== Super Bowl Knockout (/superbowl) ===== */
+.sb-page {
+  display: grid;
+  gap: var(--space-lg);
+}
+
+.sb-winners {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: var(--space-sm);
+}
+
+.sb-winner-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-white-faint);
+}
+
+.sb-winner-card[data-awarded="true"] {
+  border-color: var(--color-accent-cyan);
+  background: color-mix(in srgb, var(--color-cyan-haze) 35%, transparent);
+}
+
+.sb-winner-card__score {
+  font-size: var(--type-md);
+}
+
+.sb-winner-card__who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+}
+
+.sb-grid-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sb-grid {
+  width: 100%;
+  min-width: 40rem;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.sb-grid th,
+.sb-grid td {
+  border: 1px solid var(--color-border);
+  padding: 0;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.sb-grid__corner,
+.sb-grid__axis {
+  background: var(--color-white-faint);
+  font-size: var(--type-xs);
+  padding: 0.45rem 0.25rem;
+}
+
+.sb-grid__corner {
+  width: 5.5rem;
+}
+
+.sb-cell {
+  height: 3.6rem;
+  position: relative;
+}
+
+.sb-cell[data-viewer="true"] {
+  background: color-mix(in srgb, var(--color-cyan-haze) 28%, transparent);
+}
+
+.sb-cell[data-winner="true"] {
+  outline: 2px solid var(--color-accent-cyan);
+  outline-offset: -2px;
+}
+
+.sb-cell form {
+  height: 100%;
+}
+
+.sb-cell__btn,
+.sb-cell__static {
+  width: 100%;
+  height: 100%;
+  min-height: 2.75rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.1rem;
+  padding: 0.2rem;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.sb-cell__btn {
+  cursor: pointer;
+}
+
+.sb-cell__btn:hover {
+  background: var(--color-white-faint);
+}
+
+.sb-cell__btn--mine {
+  background: color-mix(in srgb, var(--color-cyan-haze) 36%, transparent);
+}
+
+.sb-cell__init {
+  font-weight: 700;
+  font-size: var(--type-sm);
+  line-height: 1.1;
+}
+
+.sb-cell__who {
+  font-size: var(--type-xs);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-muted);
+}
+
+.sb-cell__num {
+  font-size: var(--type-xs);
+  color: var(--color-text-muted);
+}
+
+.sb-cell__win {
+  font-size: var(--type-xs);
+  color: var(--color-accent-cyan);
+  font-weight: 700;
+}
+
+.sb-alloc-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sb-alloc-table td,
+.sb-alloc-table th {
+  white-space: nowrap;
+}
+
+.sb-alloc-table tr[data-viewer="true"] {
+  background: color-mix(in srgb, var(--color-cyan-haze) 20%, transparent);
+}
+
+.sb-admin-actions {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.sb-admin-form,
+.sb-admin-scores {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-sm);
+}
+
+.sb-score-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: var(--space-sm);
+  width: 100%;
+}
+
+.sb-field {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.sb-field input {
+  min-height: 2.75rem;
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: inherit;
+  font: inherit;
 }

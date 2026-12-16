@@ -212,38 +212,42 @@ func PrimaryNavigation(props PrimaryNavigationProps) Node {
 					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>12</If><If cond={props.DraftComplete == false}>11</If></span></If>
 					Playoff Blitz
 				</Link>
+				<Link href="/superbowl" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Super Bowl Knockout">
+					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>13</If><If cond={props.DraftComplete == false}>12</If></span></If>
+					Super Bowl Knockout
+				</Link>
 			</div>
 			<div class="navigation-group" data-navigation-group="league">
 				<p class="navigation-group__label mono">LEAGUE</p>
 				<Link href="/wire" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Signal Wire">
-					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>13</If><If cond={props.DraftComplete == false}>12</If></span></If>
+					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>14</If><If cond={props.DraftComplete == false}>13</If></span></If>
 					Signal Wire
 				</Link>
 				<Link href="/activity" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Activity">
-					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>14</If><If cond={props.DraftComplete == false}>13</If></span></If>
+					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>15</If><If cond={props.DraftComplete == false}>14</If></span></If>
 					Activity
 				</Link>
 				<Link href="/locker" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Locker Room">
-					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>15</If><If cond={props.DraftComplete == false}>14</If></span></If>
+					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>16</If><If cond={props.DraftComplete == false}>15</If></span></If>
 					Locker Room
 				</Link>
 				<Link href="/scoring" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Rules & scoring">
-					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>16</If><If cond={props.DraftComplete == false}>15</If></span></If>
+					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>17</If><If cond={props.DraftComplete == false}>16</If></span></If>
 					Rules &amp; scoring
 				</Link>
 				<Link href="/trophies" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="Trophies">
-					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>17</If><If cond={props.DraftComplete == false}>16</If></span></If>
+					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>18</If><If cond={props.DraftComplete == false}>17</If></span></If>
 					Trophies
 				</Link>
 			</div>
 			<div class="navigation-group" data-navigation-group="help">
 				<p class="navigation-group__label mono">HELP</p>
 				<Link href="/guide" class="navigation-link navigation-link--guide" prefetch="intent" data-gosx-view-transition="true" title="Manager guide">
-					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>18</If><If cond={props.DraftComplete == false}>17</If></span></If>
+					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>19</If><If cond={props.DraftComplete == false}>18</If></span></If>
 					Manager guide
 				</Link>
 				<Link href="/help" class="navigation-link navigation-link--guide" prefetch="intent" data-gosx-view-transition="true" title="Help center">
-					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>19</If><If cond={props.DraftComplete == false}>18</If></span></If>
+					<If cond={props.HasSeat || props.Commissioner}><span class="navigation-link__index mono"><If cond={props.DraftComplete}>20</If><If cond={props.DraftComplete == false}>19</If></span></If>
 					Help center
 				</Link>
 			</div>
@@ -251,11 +255,11 @@ func PrimaryNavigation(props PrimaryNavigationProps) Node {
 				<div class="navigation-group" data-navigation-group="commissioner">
 					<p class="navigation-group__label mono">COMMISSIONER</p>
 					<Link href="/commissioner" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="All leagues">
-						<span class="navigation-link__index mono"><If cond={props.DraftComplete}>20</If><If cond={props.DraftComplete == false}>19</If></span>
+						<span class="navigation-link__index mono"><If cond={props.DraftComplete}>21</If><If cond={props.DraftComplete == false}>20</If></span>
 						All leagues
 					</Link>
 					<Link href="/admin" class="navigation-link" prefetch="intent" data-gosx-view-transition="true" title="League settings">
-						<span class="navigation-link__index mono"><If cond={props.DraftComplete}>21</If><If cond={props.DraftComplete == false}>20</If></span>
+						<span class="navigation-link__index mono"><If cond={props.DraftComplete}>22</If><If cond={props.DraftComplete == false}>21</If></span>
 						League settings
 					</Link>
 				</div>

@@ -693,6 +693,7 @@ func Page() Node {
 				</header>
 				<p>{data.playoff_dfs_summary.filled_count + " of 9 seats filled · Overall " + data.playoff_dfs_summary.overall_points + " pts"}</p>
 				<a href="/dfs" data-gosx-link class="access-link">Open Playoff Blitz →</a>
+				<a href="/superbowl" data-gosx-link class="access-link">Open Super Bowl Knockout →</a>
 			</section>
 		</If>
 		<If cond={data.viewer.signed_in && data.draft.complete}>

@@ -625,6 +625,7 @@ var csrfFailurePageNames = map[string]string{
 	"/draft":       "the Draft",
 	"/blitz":       "Preseason Blitz",
 	"/dfs":         "Playoff Blitz",
+	"/superbowl":   "Super Bowl Knockout",
 	"/wire":        "the Signal Wire",
 	"/activity":    "Activity",
 	"/locker":      "the Locker Room",
@@ -897,6 +898,7 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	}
 	league.Default().SetPoolStatus(fantasyPoolStatus(fantasyPool))
 	league.Default().SetScheduleSource(leagueScheduleSource(openStats))
+	league.Default().SetPickemScheduleSource(leaguePickemScheduleSource(openStats))
 	rt.starters = append(rt.starters, league.Default().StartPickemMarketSync)
 	league.Default().SetStatsUpdatedSource(func() time.Time {
 		return openStats.Status().PlayerStats.LastUpdated

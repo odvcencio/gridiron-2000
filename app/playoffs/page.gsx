@@ -268,5 +268,12 @@ func Page() Node {
 			</div>
 			<a href="/dfs" data-gosx-link class="button button--compact">Open Playoff Blitz →</a>
 		</section>
+
+		<section class="playoff-dfs-callout" id="playoff-superbowl-promo">
+			<span class="section-index">Super Bowl Knockout</span>
+			<h2>Super Bowl Squares</h2>
+			<p>{"100 squares distributed across all members: 25% Combined Pick'em, 25% Fantasy Regular Season, 25% Fantasy Playoffs, and 25% Playoff Blitz."}</p>
+			<a href="/superbowl" data-gosx-link class="button button--compact">Open Super Bowl Knockout →</a>
+		</section>
 	</main>
 }

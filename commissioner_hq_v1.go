@@ -155,11 +155,31 @@ func commissionerHQV1DataSnapshot(status fantasy.Status, schedule openstats.Sche
 }
 
 func leagueGamesFromScheduleSnapshot(snapshot openstats.ScheduleSnapshot) []league.GameInfo {
+	return leagueGamesFromScheduleSnapshotFiltered(snapshot, false)
+}
+
+// leaguePickemGamesFromScheduleSnapshot adapts the full NFL season schedule
+// — regular season (REG, Weeks 1-18) plus postseason (WC/DIV/CON/SB, Weeks
+// 19-22) — so Pick'em runs through the Super Bowl while fantasy matchup/lineup
+// callers keep strictly REG games via leagueGamesFromScheduleSnapshot.
+func leaguePickemGamesFromScheduleSnapshot(snapshot openstats.ScheduleSnapshot) []league.GameInfo {
+	return leagueGamesFromScheduleSnapshotFiltered(snapshot, true)
+}
+
+func leagueGamesFromScheduleSnapshotFiltered(snapshot openstats.ScheduleSnapshot, includePlayoffs bool) []league.GameInfo {
 	eastern := openStatsEastern()
 	out := make([]league.GameInfo, 0, len(snapshot.Games))
 	for _, game := range snapshot.Games {
-		if game.GameType != "REG" {
-			continue
+		gt := strings.ToUpper(strings.TrimSpace(game.GameType))
+		if gt != "REG" {
+			if !includePlayoffs {
+				continue
+			}
+			switch gt {
+			case "WC", "DIV", "CON", "SB":
+			default:
+				continue
+			}
 		}
 		kickoff, ok := openStatsKickoff(game, eastern)
 		if !ok {
@@ -168,6 +188,7 @@ func leagueGamesFromScheduleSnapshot(snapshot openstats.ScheduleSnapshot) []leag
 		info := league.GameInfo{
 			ID:               game.GameID,
 			Week:             game.Week,
+			GameType:         gt,
 			Kickoff:          kickoff,
 			Away:             strings.ToUpper(game.AwayTeam),
 			Home:             strings.ToUpper(game.HomeTeam),
