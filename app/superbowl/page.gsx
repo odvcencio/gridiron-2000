@@ -243,7 +243,7 @@ func Page() Node {
 			</div>
 			<p class="scoring-note">Every member gets a 3-square floor; remaining squares distribute proportionally across Combined Pick'em (25%), Fantasy Regular Season (25%), Fantasy Playoffs (25%), and Playoff Blitz (25%).</p>
 			<div class="sb-alloc-wrap">
-				<table class="pickem-standings sb-alloc-table" aria-label="Combined 4-contest Super Bowl Knockout allocation">
+				<table class="sb-alloc-table" aria-label="Combined 4-contest Super Bowl Knockout allocation">
 					<thead>
 						<tr>
 							<th class="pickem-standings__rank" scope="col">#</th>

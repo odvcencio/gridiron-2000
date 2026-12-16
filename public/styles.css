@@ -16646,28 +16646,44 @@ a.skip-link {
    a further notch below the 900px band above — both apply together at
    this height, this one layered on top. */
 @media (min-width: 56.25rem) and (max-height: 50rem) {
-  .site-rail .navigation-link {
-    min-height: 1.06rem;
-    padding-block: 0;
-    line-height: 1.08;
-  }
-
-  .site-rail .primary-navigation__groups {
-    gap: 0.04rem;
-    padding-block: 0.16rem;
-  }
-
-  .site-rail .navigation-group + .navigation-group {
-    padding-top: 0.05rem;
-  }
-
-  .site-rail .navigation-account {
-    min-height: 2.2rem;
-    padding-block: 0.16rem;
+  .site-rail {
+    gap: var(--space-xs);
+    padding-block: var(--space-xs);
   }
 
   .site-rail .rail-head {
-    padding: 0.25rem var(--space-md);
+    padding: 0.2rem var(--space-md);
+  }
+
+  .site-rail .rail-attention {
+    padding: 0.25rem 0.5rem;
+    gap: 0.1rem;
+  }
+
+  .site-rail .navigation-link {
+    min-height: 1.04rem;
+    padding-block: 0;
+    line-height: 1.06;
+    font-size: var(--type-xs);
+    white-space: nowrap;
+  }
+
+  .site-rail .primary-navigation__groups {
+    gap: 0.02rem;
+    padding-block: 0.12rem;
+  }
+
+  .site-rail .navigation-group + .navigation-group {
+    padding-top: 0.04rem;
+  }
+
+  .site-rail .navigation-account {
+    min-height: 2rem;
+    padding-block: 0.12rem;
+  }
+
+  .site-rail .navigation-signout {
+    padding-block: 0.1rem;
   }
 }
 
@@ -24068,9 +24084,24 @@ body.is-on-clock .draft-command__pill-sentence {
   -webkit-overflow-scrolling: touch;
 }
 
-.sb-alloc-table td,
-.sb-alloc-table th {
+.sb-alloc-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  font-size: var(--type-sm);
+}
+
+.sb-alloc-table th,
+.sb-alloc-table td {
+  padding: 0.55rem 0.65rem;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
   white-space: nowrap;
+}
+
+.sb-alloc-table thead th {
+  color: var(--color-text-muted);
+  font-size: var(--type-xs);
 }
 
 .sb-alloc-table tr[data-viewer="true"] {
@@ -24082,17 +24113,23 @@ body.is-on-clock .draft-command__pill-sentence {
   gap: var(--space-md);
 }
 
-.sb-admin-form,
-.sb-admin-scores {
+.sb-admin-form {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: var(--space-sm);
 }
 
+.sb-admin-scores {
+  display: grid;
+  gap: var(--space-sm);
+  justify-items: start;
+  width: 100%;
+}
+
 .sb-score-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
   gap: var(--space-sm);
   width: 100%;
 }
@@ -24100,9 +24137,14 @@ body.is-on-clock .draft-command__pill-sentence {
 .sb-field {
   display: grid;
   gap: 0.25rem;
+  min-width: 0;
 }
 
 .sb-field input {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   min-height: 2.75rem;
   padding: 0.4rem 0.6rem;
   border: 1px solid var(--color-border);
