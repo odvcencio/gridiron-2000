@@ -130,3 +130,18 @@ func TestLiveProfileExplicitVariablesWinOverUltraProfile(t *testing.T) {
 		t.Fatalf("DailyBudget = %d, want 1234 (explicit override of ultra)", cfg.DailyBudget)
 	}
 }
+
+func TestDefaultNFLSeasonRollover(t *testing.T) {
+	if got := defaultNFLSeason(time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC)); got != 2026 {
+		t.Fatalf("Dec 31 2026 = %d, want 2026", got)
+	}
+	if got := defaultNFLSeason(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)); got != 2026 {
+		t.Fatalf("Jan 1 2027 = %d, want 2026", got)
+	}
+	if got := defaultNFLSeason(time.Date(2027, 2, 14, 18, 0, 0, 0, time.UTC)); got != 2026 {
+		t.Fatalf("Feb 14 2027 = %d, want 2026", got)
+	}
+	if got := defaultNFLSeason(time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)); got != 2027 {
+		t.Fatalf("Mar 1 2027 = %d, want 2027", got)
+	}
+}

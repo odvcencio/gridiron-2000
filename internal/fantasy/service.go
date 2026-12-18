@@ -93,8 +93,14 @@ var (
 // ScaledPoolLimit before calling this; pass <= 0 for the flat
 // DefaultPoolLimitFallback (tests).
 func Default(defaultPoolLimit int) (*Service, error) {
+	return DefaultForSeason(defaultPoolLimit, 0)
+}
+
+// DefaultForSeason builds (once) the process-wide fantasy pool service with
+// an optional league-supplied fallback season when NFL_SEASON is unset.
+func DefaultForSeason(defaultPoolLimit, defaultSeason int) (*Service, error) {
 	defaultOnce.Do(func() {
-		defaultSvc, defaultErr = NewService(ConfigFromEnv(defaultPoolLimit))
+		defaultSvc, defaultErr = NewService(ConfigFromEnvWithSeason(defaultPoolLimit, defaultSeason))
 	})
 	return defaultSvc, defaultErr
 }

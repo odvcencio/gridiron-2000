@@ -2368,8 +2368,19 @@ func (s *Service) dashboardPulseData(state PersistedState, viewer map[string]any
 	pickemLosses, _ := pickemHome["season_losses"].(int)
 	pickemStreakCount, _ := pickemHome["streak"].(int)
 	pickemTitle := "Pick'em"
-	if pickemWeek > 0 {
-		pickemTitle = fmt.Sprintf("Week %d Pick'em", pickemWeek)
+	switch pickemWeek {
+	case 19:
+		pickemTitle = "Wild Card Pick'em"
+	case 20:
+		pickemTitle = "Divisional Pick'em"
+	case 21:
+		pickemTitle = "Conference Pick'em"
+	case 22:
+		pickemTitle = "Super Bowl Pick'em"
+	default:
+		if pickemWeek > 0 {
+			pickemTitle = fmt.Sprintf("Week %d Pick'em", pickemWeek)
+		}
 	}
 	pickemStatus := "Slate opens soon"
 	if pickemGames > 0 {
@@ -8058,6 +8069,33 @@ func (s *Service) actionCenterDataForSnapshot(r *http.Request, state PersistedSt
 				TotalSlots:  len(PlayoffDFSSlotDefs),
 				NextLock:    nextLock,
 				HasNextLock: hasNextLock,
+			}
+		}
+		if sb := state.SuperBowlKnockout; sb != nil && sb.Status == SuperBowlStatusOpen {
+			viewerKey, _ := s.pickemViewerKeyForState(r, state)
+			if canonicalKey := canonicalSBEmail(viewerKey); canonicalKey != "" {
+				allocated := 0
+				for owner, q := range sb.FrozenAllocations {
+					if canonicalSBEmail(owner) == canonicalKey {
+						allocated += q
+					}
+				}
+				claimed := 0
+				for _, owner := range sb.Squares {
+					if canonicalSBEmail(owner) == canonicalKey {
+						claimed++
+					}
+				}
+				remaining := allocated - claimed
+				if remaining < 0 {
+					remaining = 0
+				}
+				facts.SuperBowl = ActionCenterSuperBowlFacts{
+					Open:      true,
+					Allocated: allocated,
+					Remaining: remaining,
+					BoardFull: len(sb.Squares) >= superBowlTotalSquares,
+				}
 			}
 		}
 	}

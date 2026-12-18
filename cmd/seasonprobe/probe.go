@@ -81,8 +81,15 @@ func Run(ctx context.Context, cfg ProbeConfig) ([]Result, error) {
 	if cfg.OpenStatsRoot == "" {
 		return nil, fmt.Errorf("seasonprobe: OPEN_STATS_ROOT (or --open-stats-root) is required")
 	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
 	if cfg.Season <= 0 {
-		cfg.Season = time.Now().Year()
+		now := cfg.Now()
+		cfg.Season = now.Year()
+		if now.Month() < time.March {
+			cfg.Season--
+		}
 	}
 	if cfg.Week <= 0 {
 		cfg.Week = 1
@@ -92,9 +99,6 @@ func Run(ctx context.Context, cfg ProbeConfig) ([]Result, error) {
 	}
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 30 * time.Second}
-	}
-	if cfg.Now == nil {
-		cfg.Now = time.Now
 	}
 	if cfg.CaptureDir != "" {
 		if err := os.MkdirAll(cfg.CaptureDir, 0o755); err != nil {

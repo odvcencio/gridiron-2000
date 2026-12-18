@@ -16,10 +16,13 @@ import (
 type ScheduleSource func() []GameInfo
 
 // SetScheduleSource attaches the schedule feed. Call it once during startup,
-// before the server accepts requests.
+// before the server accepts requests. Clearing or replacing the schedule also
+// resets any separately attached Pick'em schedule so callers (including tests on
+// league.Default()) never read a stale Pick'em feed left behind by an earlier run.
 func (s *Service) SetScheduleSource(source ScheduleSource) {
 	s.poolMu.Lock()
 	s.scheduleFn = source
+	s.pickemScheduleFn = nil
 	s.poolMu.Unlock()
 }
 
@@ -131,6 +134,13 @@ func overlayPickemLiveFinals(base, live []GameInfo) []GameInfo {
 // array across two calls when nothing has changed.
 func (s *Service) ScheduleSourceForLive() ScheduleSource {
 	return s.schedule
+}
+
+// PickemScheduleSourceForLive exposes the attached full NFL schedule (regular
+// season + postseason) so the live poller can also track NFL playoff games
+// for Pick'em and Super Bowl Knockout once fantasy play ends.
+func (s *Service) PickemScheduleSourceForLive() ScheduleSource {
+	return s.pickemScheduleBase
 }
 
 // pickemWeek follows the league's open scoring week when it is published.

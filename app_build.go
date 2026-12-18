@@ -837,7 +837,11 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	openStats, err := openstats.Default()
+	// league.Default() loads league.json first so its configured Season,
+	// team count, and roster shape feed into openstats, fantasy, and
+	// livescore whenever NFL_SEASON is not explicitly set in the env.
+	leagueSeason := league.Default().Config().Season
+	openStats, err := openstats.DefaultForSeason(leagueSeason)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -846,7 +850,7 @@ func BuildApp(cfg AppConfig) (*server.App, *AppRuntime, error) {
 	// FANTASY_POOL_LIMIT's own default (owner decision, productization
 	// wave: teams × roster spots × headroom, not a flat constant).
 	poolLimit := fantasy.ScaledPoolLimit(league.Default().TeamCount(), league.Default().RosterSpots())
-	fantasyPool, err := fantasy.Default(poolLimit)
+	fantasyPool, err := fantasy.DefaultForSeason(poolLimit, leagueSeason)
 	if err != nil {
 		return nil, nil, err
 	}

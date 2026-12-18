@@ -358,21 +358,6 @@ func teamWeekOptionsForState(rawWeek string, state PersistedState, games []GameI
 	current = currentFantasyWeek(state, now, current)
 	offered := filterPublishedWeeks(sortedFutureLineupWeeks(games, current), state.Schedule)
 	played := filterPublishedWeeks(sortedPlayedLineupWeeks(games, current), state.Schedule)
-	playoffFinal := func(week int) bool {
-		if state.Playoffs == nil || effectivePlayoffStatus(*state.Playoffs) != PlayoffStatusPublished {
-			return false
-		}
-		pw := playoffWeekSchedule(state.Playoffs, week)
-		if pw == nil || len(pw.Matchups) == 0 {
-			return false
-		}
-		for _, m := range pw.Matchups {
-			if !m.Final {
-				return false
-			}
-		}
-		return true
-	}
 	removeWeek := func(weeks []int, week int) []int {
 		out := make([]int, 0, len(weeks))
 		for _, w := range weeks {
@@ -384,7 +369,7 @@ func teamWeekOptionsForState(rawWeek string, state PersistedState, games []GameI
 	}
 	if state.Playoffs != nil && effectivePlayoffStatus(*state.Playoffs) == PlayoffStatusPublished {
 		for _, pwWeek := range playoffWeeksForState(state.Playoffs) {
-			if pwWeek < current || playoffFinal(pwWeek) {
+			if pwWeek < current || playoffWeekIsFinal(state.Playoffs, pwWeek) {
 				offered = removeWeek(offered, pwWeek)
 				if !containsInt(played, pwWeek) {
 					played = append(played, pwWeek)
@@ -412,7 +397,7 @@ func teamWeekOptionsForState(rawWeek string, state PersistedState, games []GameI
 			weeks = append(weeks, w)
 		}
 	}
-	selection := lineupWeekSelection{Week: current, CurrentWeek: current, Weeks: weeks, ReadOnly: current < calendarWeek || weekIsFinalInSchedule(state.Schedule, current) || playoffFinal(current)}
+	selection := lineupWeekSelection{Week: current, CurrentWeek: current, Weeks: weeks, ReadOnly: current < calendarWeek || weekIsFinalInSchedule(state.Schedule, current) || playoffWeekIsFinal(state.Playoffs, current)}
 	rawWeek = strings.TrimSpace(rawWeek)
 	if rawWeek == "" {
 		return selection
@@ -433,7 +418,7 @@ func teamWeekOptionsForState(rawWeek string, state PersistedState, games []GameI
 		return selection
 	}
 	selection.Week = parsed
-	selection.ReadOnly = parsed < calendarWeek || weekIsFinalInSchedule(state.Schedule, parsed) || playoffFinal(parsed)
+	selection.ReadOnly = parsed < calendarWeek || weekIsFinalInSchedule(state.Schedule, parsed) || playoffWeekIsFinal(state.Playoffs, parsed)
 	return selection
 }
 

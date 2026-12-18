@@ -210,3 +210,30 @@ func TestMissingSeasonStatsWaitsForFirstRelease(t *testing.T) {
 		t.Fatal("play-by-play must not report synced before a season release exists")
 	}
 }
+
+func TestDefaultNFLSeasonAndConfigPrecedence(t *testing.T) {
+	cases := []struct {
+		at   time.Time
+		want int
+	}{
+		{time.Date(2026, 12, 17, 20, 0, 0, 0, time.UTC), 2026},
+		{time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC), 2026},
+		{time.Date(2027, 2, 14, 18, 30, 0, 0, time.UTC), 2026},
+		{time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC), 2027},
+		{time.Date(2027, 9, 10, 0, 0, 0, 0, time.UTC), 2027},
+	}
+	for _, tc := range cases {
+		if got := defaultNFLSeason(tc.at); got != tc.want {
+			t.Errorf("defaultNFLSeason(%s) = %d, want %d", tc.at.Format(time.DateOnly), got, tc.want)
+		}
+	}
+
+	t.Setenv("NFL_SEASON", "")
+	if got := ConfigFromEnvWithSeason(2026).Season; got != 2026 {
+		t.Fatalf("ConfigFromEnvWithSeason(2026).Season = %d, want 2026", got)
+	}
+	t.Setenv("NFL_SEASON", "2025")
+	if got := ConfigFromEnvWithSeason(2026).Season; got != 2025 {
+		t.Fatalf("env NFL_SEASON=2025 lost to defaultSeason: got %d", got)
+	}
+}

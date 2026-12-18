@@ -116,6 +116,13 @@ type Config struct {
 	Finalize func(Game, fantasy.BoxScore) error
 }
 
+func defaultNFLSeason(now time.Time) int {
+	if now.Month() < time.March {
+		return now.Year() - 1
+	}
+	return now.Year()
+}
+
 func ConfigFromEnv() Config {
 	profile := liveProfileFromEnv()
 	scoreboardDefault, boxBaselineDefault, boxFastDefault, dailyBudgetDefault := profileDefaults(profile)
@@ -126,7 +133,7 @@ func ConfigFromEnv() Config {
 		BoxFast:            boxFastFromEnv(boxFastDefault),
 		MaxInflight:        envInt("LIVE_MAX_INFLIGHT", 4),
 		DailyBudget:        envInt("LIVE_DAILY_BUDGET", dailyBudgetDefault),
-		Season:             envInt("NFL_SEASON", time.Now().Year()),
+		Season:             envInt("NFL_SEASON", defaultNFLSeason(time.Now())),
 	}
 }
 

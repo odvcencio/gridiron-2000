@@ -40,6 +40,9 @@ type liveScoringRuntime struct {
 // not a deliberate "run without replay" choice.
 func liveScoringInputs(pool *fantasy.Service, lg *league.Service, rt *AppRuntime, appEnv string) (livescore.Config, livescore.Fetcher, *replay.Server) {
 	liveCfg := livescore.ConfigFromEnv()
+	if strings.TrimSpace(os.Getenv("NFL_SEASON")) == "" && lg != nil && lg.Config().Season >= 1999 {
+		liveCfg.Season = lg.Config().Season
+	}
 	dir := strings.TrimSpace(os.Getenv("LIVE_REPLAY_FIXTURE"))
 	if dir == "" {
 		return liveCfg, pool.BoxScoreClient(), nil
@@ -58,6 +61,7 @@ func liveScoringInputs(pool *fantasy.Service, lg *league.Service, rt *AppRuntime
 	server := replay.Serve(game, livescore.ReplayStepFromEnv(), time.Now)
 	rt.closers = append(rt.closers, server.Close)
 	lg.SetScheduleSource(server.ScheduleSource())
+	lg.SetPickemScheduleSource(server.ScheduleSource())
 	if !strings.EqualFold(strings.TrimSpace(os.Getenv("LIVE_SCORING_ENABLED")), "false") {
 		liveCfg.Enabled = true
 	}
@@ -305,7 +309,7 @@ func buildLiveScoring(liveCfg livescore.Config, fetcher livescore.Fetcher, fanta
 		// is respected rather than clobbered here.
 		liveCfg.Relevance = liveRelevanceSource(lg)
 	}
-	poller := livescore.New(liveCfg, fetcher, liveScheduleSource(lg.ScheduleSourceForLive()))
+	poller := livescore.New(liveCfg, fetcher, liveScheduleSource(lg.PickemScheduleSourceForLive()))
 	if signalFeed != nil {
 		signalFeed.OnSignal(wireBoxFetchTrigger(poller))
 	}

@@ -327,3 +327,41 @@ func TestPlayoffAutoAdvanceViaRosterOpsAfterCompleteFinalBoxes(t *testing.T) {
 		t.Fatalf("missing playoff.auto_advance commissioner event")
 	}
 }
+
+func TestTeamWeekOptionsForStateUsesBestOfWorstFinality(t *testing.T) {
+	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	games := make([]GameInfo, 0, 2)
+	games = append(games, GameInfo{ID: "g16", Week: 16, Kickoff: now.Add(24 * time.Hour), Away: "BUF", Home: "KC"})
+	games = append(games, GameInfo{ID: "g17", Week: 17, Kickoff: now.Add(8 * 24 * time.Hour), Away: "PHI", Home: "DET"})
+	state := PersistedState{
+		Schedule: &SeasonSchedule{Weeks: []ScheduleWeek{
+			{Week: 14, Matchups: []LeagueMatchup{{HomeTeamID: "t1", AwayTeamID: "t2", Final: true}}},
+		}},
+		Playoffs: &PlayoffState{
+			Status: PlayoffStatusPublished,
+			Config: PlayoffConfig{TeamCount: 4, StartWeek: 16, RoundLengthWeeks: 1},
+			Matchups: []PlayoffMatchup{
+				{ID: "r1-1", Round: 1, Week: 16, HomeTeamID: "t1", AwayTeamID: "t4", Final: true},
+				{ID: "r1-2", Round: 1, Week: 16, HomeTeamID: "t2", AwayTeamID: "t3", Final: true},
+				{ID: "championship", Round: 2, Week: 17, HomeTeamID: "t1", AwayTeamID: "t2"},
+			},
+			BestOfWorst: &BestOfWorstState{
+				Weeks: []int{16, 17},
+			},
+		},
+	}
+
+	// Bracket W16 matchups are Final, but Best of the Worst W16 is NOT final yet:
+	// W16 must stay editable (ReadOnly == false, no closed notice).
+	sel := teamWeekOptionsForState("16", state, games, now)
+	if !containsInt(sel.Weeks, 16) || sel.Week != 16 || sel.ReadOnly || sel.Notice != "" {
+		t.Fatalf("W16 BoW still open but marked closed/readonly: %+v", sel)
+	}
+
+	// Once BoW W16 is recorded final, W16 becomes ReadOnly with closed notice.
+	state.Playoffs.BestOfWorst.FinalWeeks = []int{16}
+	selFinal := teamWeekOptionsForState("16", state, games, now)
+	if !containsInt(selFinal.Weeks, 16) || selFinal.Week != 16 || !selFinal.ReadOnly || !strings.Contains(selFinal.Notice, "closed") {
+		t.Fatalf("W16 BoW final should mark W16 closed/readonly: %+v", selFinal)
+	}
+}

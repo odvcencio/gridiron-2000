@@ -909,3 +909,24 @@ func TestInProgressGameByTeamExcludesFinalGames(t *testing.T) {
 		t.Fatalf("a final game's team must not resolve: %+v", teams)
 	}
 }
+
+func TestSeasonTypeAndWeekPostseasonRouting(t *testing.T) {
+	cases := []struct {
+		week     int
+		wantType string
+		wantWeek string
+	}{
+		{15, "reg", "15"},
+		{18, "reg", "18"},
+		{19, "post", "1"},
+		{20, "post", "2"},
+		{21, "post", "3"},
+		{22, "post", "4"},
+	}
+	for _, tc := range cases {
+		gotType, gotWeek := seasonTypeAndWeek(tc.week)
+		if gotType != tc.wantType || gotWeek != tc.wantWeek {
+			t.Errorf("seasonTypeAndWeek(%d) = (%q, %q), want (%q, %q)", tc.week, gotType, gotWeek, tc.wantType, tc.wantWeek)
+		}
+	}
+}

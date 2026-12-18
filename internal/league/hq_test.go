@@ -563,3 +563,30 @@ func TestBuildActionCenterCommissionerWeekCloseActionability(t *testing.T) {
 		t.Fatalf("final week retained a commissioner action: %+v", BuildActionCenter(final).CommissionerActions)
 	}
 }
+
+func TestBuildActionCenterSeasonCompleteKeepsLatePickemAndSuperBowl(t *testing.T) {
+	now := time.Date(2027, 1, 8, 12, 0, 0, 0, time.UTC)
+	got18 := BuildActionCenter(ActionCenterFacts{
+		Now: now, Admitted: true, HasSeat: true, DraftComplete: true, SeasonPhase: PhaseSeasonComplete,
+		Pickem:    ActionCenterPickemFacts{Week: 18, GameCount: 16, OpenUnpicked: 5},
+		SuperBowl: ActionCenterSuperBowlFacts{Open: true, Allocated: 12, Remaining: 4},
+	})
+	if got18.Stage != ActionCenterSeasonComplete {
+		t.Fatalf("stage = %q, want season_complete", got18.Stage)
+	}
+	if _, ok := findAction(got18.Actions, "pickem-open"); !ok {
+		t.Fatalf("Week 18 Pick'em should stay active in season_complete: %+v", got18.Actions)
+	}
+	if sb, ok := findAction(got18.Actions, "superbowl-claim"); !ok || sb.Href != "/superbowl" {
+		t.Fatalf("Super Bowl Knockout claim card missing/wrong: %+v", got18.Actions)
+	}
+
+	got19Seated := BuildActionCenter(ActionCenterFacts{
+		Now: now.AddDate(0, 0, 7), Admitted: true, HasSeat: true, DraftComplete: true, SeasonPhase: PhaseSeasonComplete,
+		Pickem: ActionCenterPickemFacts{Week: 19, GameCount: 6, PickedCount: 6},
+	})
+	review, ok := findAction(got19Seated.Actions, "pickem-review")
+	if !ok || !strings.Contains(review.Detail, "Wild Card") {
+		t.Fatalf("Week 19 Pick'em review missing Wild Card label: %+v (found=%v)", got19Seated.Actions, ok)
+	}
+}

@@ -1,6 +1,9 @@
 package fantasy
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 // TestTank01ScoringParams is rules-audit item 4's mapping-table test: every
 // tank01ProjectionScoringParams entry must carry values' matching rule
@@ -188,5 +191,25 @@ func TestPlayerDraftCapitalLabel(t *testing.T) {
 				t.Errorf("DraftCapitalLabel() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestDefaultNFLSeasonAndConfigFromEnvWithSeason(t *testing.T) {
+	if got := defaultNFLSeason(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)); got != 2026 {
+		t.Fatalf("Jan 1 2027 defaultNFLSeason = %d, want 2026", got)
+	}
+	if got := defaultNFLSeason(time.Date(2027, 2, 28, 23, 59, 0, 0, time.UTC)); got != 2026 {
+		t.Fatalf("Feb 28 2027 defaultNFLSeason = %d, want 2026", got)
+	}
+	if got := defaultNFLSeason(time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)); got != 2027 {
+		t.Fatalf("Mar 1 2027 defaultNFLSeason = %d, want 2027", got)
+	}
+	t.Setenv("NFL_SEASON", "")
+	if got := ConfigFromEnvWithSeason(0, 2026).Season; got != 2026 {
+		t.Fatalf("ConfigFromEnvWithSeason(0, 2026).Season = %d, want 2026", got)
+	}
+	t.Setenv("NFL_SEASON", "2024")
+	if got := ConfigFromEnvWithSeason(0, 2026).Season; got != 2024 {
+		t.Fatalf("env NFL_SEASON=2024 lost to fallback season: got %d", got)
 	}
 }

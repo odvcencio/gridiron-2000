@@ -733,6 +733,15 @@ func (p *Poller) InProgressGameByTeam() map[string]string {
 	return out
 }
 
+// seasonTypeAndWeek maps NFL weeks 1..18 to ("reg", "1".."18") and
+// postseason weeks 19..22 to Tank01's ("post", "1".."4").
+func seasonTypeAndWeek(week int) (string, string) {
+	if week >= 19 {
+		return "post", fmt.Sprint(week - 18)
+	}
+	return "reg", fmt.Sprint(week)
+}
+
 // listingsFor returns one week's game listing, cached for listingCacheFor.
 // p.listings is never pruned the way p.games is: it holds at most one
 // slice per NFL week (roughly 20 across a season), so unlike per-player
@@ -744,8 +753,8 @@ func (p *Poller) listingsFor(ctx context.Context, week int, now time.Time) []fan
 	if len(cached) > 0 && now.Sub(at) < listingCacheFor {
 		return cached
 	}
-	// "reg": the live poller only ever polls regular-season weeks.
-	fetched, err := p.fetcher.FetchGamesForWeek(ctx, "reg", fmt.Sprint(week))
+	seasonType, queryWeek := seasonTypeAndWeek(week)
+	fetched, err := p.fetcher.FetchGamesForWeek(ctx, seasonType, queryWeek)
 	if err != nil {
 		p.recordListingFailure(err, now)
 		return cached

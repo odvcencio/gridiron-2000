@@ -44,9 +44,23 @@ type Config struct {
 	Now                func() time.Time
 }
 
+func defaultNFLSeason(now time.Time) int {
+	if now.Month() < time.March {
+		return now.Year() - 1
+	}
+	return now.Year()
+}
+
 func ConfigFromEnv() Config {
-	now := time.Now()
-	season := openStatsEnvInt("NFL_SEASON", now.Year())
+	return ConfigFromEnvWithSeason(0)
+}
+
+func ConfigFromEnvWithSeason(defaultSeason int) Config {
+	fallbackSeason := defaultSeason
+	if fallbackSeason < 1999 {
+		fallbackSeason = defaultNFLSeason(time.Now())
+	}
+	season := openStatsEnvInt("NFL_SEASON", fallbackSeason)
 	defaultPlayerURL := fmt.Sprintf("https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_%d.csv", season)
 	defaultPlayerPrevURL := fmt.Sprintf("https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_%d.csv", season-1)
 	defaultInjuryURL := fmt.Sprintf("https://github.com/nflverse/nflverse-data/releases/download/injuries/injuries_%d.csv", season)
@@ -144,8 +158,12 @@ var (
 )
 
 func Default() (*Service, error) {
+	return DefaultForSeason(0)
+}
+
+func DefaultForSeason(defaultSeason int) (*Service, error) {
 	defaultOnce.Do(func() {
-		defaultSvc, defaultErr = NewService(ConfigFromEnv())
+		defaultSvc, defaultErr = NewService(ConfigFromEnvWithSeason(defaultSeason))
 	})
 	return defaultSvc, defaultErr
 }

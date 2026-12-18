@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,5 +157,67 @@ func TestPlayoffDFSPollerAtomicFinalCacheRoundTrip(t *testing.T) {
 func TestCSRFFailurePageNamesIncludesPlayoffRoutes(t *testing.T) {
 	if csrfFailurePageNames["/dfs"] != "Playoff Blitz" {
 		t.Fatalf("csrfFailurePageNames[/dfs] = %q, want Playoff Blitz", csrfFailurePageNames["/dfs"])
+	}
+}
+
+func TestPlayoffDFSPoolIndexResolvesByNameAndTeamWithoutPosition(t *testing.T) {
+	players := []fantasy.Player{
+		{ID: "p-mahomes", Name: "Patrick Mahomes", Position: "QB", NFLTeam: "KC"},
+		{ID: "p-nacua", Name: "Puka Nacua", Position: "WR", NFLTeam: "LAR"},
+	}
+	idx := newPlayoffDFSPoolIndex(players)
+
+	if got := idx.resolvePlayerID("Patrick Mahomes", "", "KC"); got != "p-mahomes" {
+		t.Fatalf("mahomes without position = %q, want p-mahomes", got)
+	}
+	if got := idx.resolvePlayerID("Puka Nacua", "", "LAR"); got != "p-nacua" {
+		t.Fatalf("nacua without position + LAR alias = %q, want p-nacua", got)
+	}
+}
+
+func TestPlayoffDFSPollerSkipsZeroKickoffGames(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"statusCode":200,"body":[]}`))
+	}))
+	defer srv.Close()
+
+	pool, err := fantasy.NewService(fantasy.Config{
+		Root:        t.TempDir(),
+		BaseURL:     srv.URL,
+		Season:      2026,
+		HTTPClient:  srv.Client(),
+	})
+	if err != nil {
+		t.Fatalf("fantasy.NewService: %v", err)
+	}
+
+	poller := newPlayoffDFSPoller(nil, pool, nil)
+	poller.cacheDir = t.TempDir()
+	poller.games = []league.PlayoffDFSGame{{
+		ID:      "2026_19_TBD_KC",
+		Slate:   league.PlayoffDFSSlateWC,
+		Away:    "TBD",
+		Home:    "KC",
+		Kickoff: time.Time{},
+	}}
+
+	poller.tickLiveOverlay(context.Background(), time.Date(2027, 1, 10, 18, 0, 0, 0, time.UTC))
+	if requests != 0 {
+		t.Fatalf("tickLiveOverlay hit relay %d times for TBA game with zero kickoff, want 0", requests)
+	}
+}
+
+func TestResolvePlayoffDFSCacheDirUsesDataDir(t *testing.T) {
+	lg := league.Default()
+	got := resolvePlayoffDFSCacheDir(lg)
+	want := filepath.Join(lg.DataDir(), "playoff_dfs")
+	if lg.DataDir() != "" && got != want {
+		t.Fatalf("resolvePlayoffDFSCacheDir(league.Default()) = %q, want %q", got, want)
+	}
+	if fallback := resolvePlayoffDFSCacheDir(nil); !strings.HasSuffix(fallback, "playoff_dfs") {
+		t.Fatalf("fallback cache dir = %q", fallback)
 	}
 }

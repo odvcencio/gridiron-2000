@@ -314,6 +314,13 @@ func neutralTeams() []TeamSeed {
 // public tree ships as a clean platform. A deployment's own flavor lives
 // only in its own league.json (config/league.json.example is the shipped
 // template).
+func defaultNFLSeason(now time.Time) int {
+	if now.Month() < time.March {
+		return now.Year() - 1
+	}
+	return now.Year()
+}
+
 func DefaultConfig() Config {
 	draftAt, _ := time.Parse(time.RFC3339, placeholderDraftAt)
 	seasonStartAt, _ := time.Parse(time.RFC3339, placeholderSeasonStartAt)
@@ -325,7 +332,7 @@ func DefaultConfig() Config {
 		ModeLabel:        "DYNASTY",
 		URL:              defaultConfigURL,
 		Timezone:         defaultConfigTimezone,
-		Season:           time.Now().Year(),
+		Season:           defaultNFLSeason(time.Now()),
 		Teams:            neutralTeams(),
 		DraftAt:          draftAt,
 		Rounds:           rosterPresets["standard"].Total(),

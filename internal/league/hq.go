@@ -150,6 +150,13 @@ type ActionCenterPlayoffFacts struct {
 	AdvanceWeek      int
 }
 
+type ActionCenterSuperBowlFacts struct {
+	Open      bool
+	Remaining int
+	Allocated int
+	BoardFull bool
+}
+
 // ActionCenterFacts is the service-to-pure-model boundary. BuildActionCenter
 // performs no store, clock, or request access.
 type ActionCenterFacts struct {
@@ -202,6 +209,7 @@ type ActionCenterFacts struct {
 	Waivers                   ActionCenterWaiverFacts
 	PlayoffDFS                ActionCenterPlayoffDFSFacts
 	PlayoffMode               ActionCenterPlayoffFacts
+	SuperBowl                 ActionCenterSuperBowlFacts
 }
 
 type ActionCenterAction struct {
@@ -262,6 +270,9 @@ func BuildActionCenter(f ActionCenterFacts) ActionCenter {
 	if f.Admitted && f.PlayoffDFS.Active && f.PlayoffDFS.TotalSlots > 0 {
 		actions = append(actions, playoffDFSAction(f))
 	}
+	if f.Admitted {
+		actions = append(actions, superBowlActions(f)...)
+	}
 	if f.HasSeat {
 		if a := draftAction(f); a.ID != "" {
 			actions = append(actions, a)
@@ -278,6 +289,8 @@ func BuildActionCenter(f ActionCenterFacts) ActionCenter {
 			if a := waiverAction(f); a != nil {
 				actions = append(actions, *a)
 			}
+		} else {
+			actions = append(actions, pickemActions(f)...)
 		}
 		if c.Stage == ActionCenterPlayoffs {
 			actions = append(actions, playoffHubActions(f)...)
@@ -489,8 +502,28 @@ func irAction(f ActionCenterFacts) *ActionCenterAction {
 	return &ActionCenterAction{ID: "ir-healed", Priority: ActionCenterPriorityDeadline, PriorityLabel: "ROSTER RULE", Label: "Activate your IR player", Detail: detail, Href: "/team#team-ir", DueAt: f.IR.Deadline, HasDueAt: f.IR.HasDeadline, DueLabel: "DROP DEADLINE", Urgent: true, Primary: true}
 }
 
+func superBowlActions(f ActionCenterFacts) []ActionCenterAction {
+	if !f.SuperBowl.Open || f.SuperBowl.Remaining <= 0 {
+		return nil
+	}
+	detail := fmt.Sprintf("Claim %d remaining square%s (%d allocated) before the Super Bowl board locks.",
+		f.SuperBowl.Remaining, pluralSuffix(f.SuperBowl.Remaining), f.SuperBowl.Allocated)
+	return []ActionCenterAction{{
+		ID:            "superbowl-claim",
+		Priority:      ActionCenterPriorityDeadline,
+		PriorityLabel: "SUPER BOWL KNOCKOUT",
+		Label:         "Claim your Super Bowl squares",
+		Detail:        detail,
+		Href:          "/superbowl",
+		Urgent:        true,
+	}}
+}
+
 func pickemActions(f ActionCenterFacts) []ActionCenterAction {
-	if f.Pickem.GameCount == 0 || resolveActionCenterStage(f) == ActionCenterSeasonComplete {
+	if f.Pickem.GameCount == 0 {
+		return nil
+	}
+	if resolveActionCenterStage(f) == ActionCenterSeasonComplete && f.Pickem.Week < 18 {
 		return nil
 	}
 	href := "/pickem"
@@ -506,7 +539,18 @@ func pickemActions(f ActionCenterFacts) []ActionCenterAction {
 		out = append(out, ActionCenterAction{ID: "pickem-missed", Priority: ActionCenterPriorityDeadline, PriorityLabel: "LOCKED", Label: "Review Pick'em results", Detail: fmt.Sprintf("%d game", f.Pickem.LockedUnpicked) + pluralSuffix(f.Pickem.LockedUnpicked) + " locked without a pick; review the slate.", Href: href, Urgent: true})
 	}
 	if len(out) == 0 {
-		out = append(out, ActionCenterAction{ID: "pickem-review", Priority: ActionCenterPriorityStable, PriorityLabel: actionCenterLabelOnTrack, Label: "Review Pick'em HQ", Detail: fmt.Sprintf("Week %d has %d game", f.Pickem.Week, f.Pickem.GameCount) + pluralSuffix(f.Pickem.GameCount) + " on the slate.", Href: href})
+		slateName := fmt.Sprintf("Week %d", f.Pickem.Week)
+		switch f.Pickem.Week {
+		case 19:
+			slateName = "Wild Card"
+		case 20:
+			slateName = "Divisional"
+		case 21:
+			slateName = "Conference"
+		case 22:
+			slateName = "Super Bowl"
+		}
+		out = append(out, ActionCenterAction{ID: "pickem-review", Priority: ActionCenterPriorityStable, PriorityLabel: actionCenterLabelOnTrack, Label: "Review Pick'em HQ", Detail: fmt.Sprintf("%s has %d game", slateName, f.Pickem.GameCount) + pluralSuffix(f.Pickem.GameCount) + " on the slate.", Href: href})
 	}
 	return out
 }

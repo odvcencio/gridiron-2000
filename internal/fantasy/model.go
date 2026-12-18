@@ -166,11 +166,28 @@ const DefaultPoolLimitFallback = 400
 // 8-team one without an operator having to tune FANTASY_POOL_LIMIT by
 // hand. Pass <= 0 to fall back to DefaultPoolLimitFallback (tests, or a
 // caller with no league size on hand yet).
+func defaultNFLSeason(now time.Time) int {
+	if now.Month() < time.March {
+		return now.Year() - 1
+	}
+	return now.Year()
+}
+
 func ConfigFromEnv(defaultPoolLimit int) Config {
+	return ConfigFromEnvWithSeason(defaultPoolLimit, 0)
+}
+
+// ConfigFromEnvWithSeason mirrors ConfigFromEnv with a league-supplied
+// fallback NFL season when NFL_SEASON is unset in the environment.
+func ConfigFromEnvWithSeason(defaultPoolLimit, defaultSeason int) Config {
 	if defaultPoolLimit <= 0 {
 		defaultPoolLimit = DefaultPoolLimitFallback
 	}
-	season := envInt("NFL_SEASON", time.Now().Year())
+	fallbackSeason := defaultSeason
+	if fallbackSeason < 1999 {
+		fallbackSeason = defaultNFLSeason(time.Now())
+	}
+	season := envInt("NFL_SEASON", fallbackSeason)
 	return Config{
 		APIKey: strings.TrimSpace(os.Getenv("TANK01_API_KEY")),
 		Host:   envString("TANK01_HOST", DefaultHost),

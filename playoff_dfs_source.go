@@ -52,6 +52,7 @@ type playoffDFSPoolIndex struct {
 	byID          map[string]fantasy.Player
 	byNamePosTeam map[string]string
 	byNamePos     map[string]string
+	byNameTeam    map[string]string
 	dstByTeam     map[string]string
 }
 
@@ -95,6 +96,7 @@ func newPlayoffDFSPoolIndex(players []fantasy.Player) playoffDFSPoolIndex {
 		byID:          make(map[string]fantasy.Player, len(players)),
 		byNamePosTeam: make(map[string]string, len(players)),
 		byNamePos:     make(map[string]string, len(players)),
+		byNameTeam:    make(map[string]string, len(players)),
 		dstByTeam:     make(map[string]string, 32),
 	}
 	for _, p := range players {
@@ -111,7 +113,16 @@ func newPlayoffDFSPoolIndex(players []fantasy.Player) playoffDFSPoolIndex {
 			continue
 		}
 		name := normalizeDFSName(p.Name)
-		if name == "" || pos == "" {
+		if name == "" {
+			continue
+		}
+		if team != "" {
+			teamKey := name + "|" + team
+			if _, exists := idx.byNameTeam[teamKey]; !exists {
+				idx.byNameTeam[teamKey] = p.ID
+			}
+		}
+		if pos == "" {
 			continue
 		}
 		if team != "" {
@@ -145,6 +156,11 @@ func (idx playoffDFSPoolIndex) resolvePlayerID(name, pos, team string) string {
 	}
 	if normPos != "" {
 		if id := idx.byNamePos[normName+"|"+normPos]; id != "" {
+			return id
+		}
+	}
+	if normTeam != "" {
+		if id := idx.byNameTeam[normName+"|"+normTeam]; id != "" {
 			return id
 		}
 	}
@@ -316,13 +332,22 @@ type playoffDFSPoller struct {
 	health      league.PlayoffDFSHealth
 }
 
+func resolvePlayoffDFSCacheDir(lg *league.Service) string {
+	if lg != nil {
+		if dataDir := strings.TrimSpace(lg.DataDir()); dataDir != "" {
+			return filepath.Join(dataDir, "playoff_dfs")
+		}
+	}
+	return playoffDFSCacheDir
+}
+
 func newPlayoffDFSPoller(openStats *openstats.Service, pool *fantasy.Service, lg *league.Service) *playoffDFSPoller {
 	return &playoffDFSPoller{
 		openStats:   openStats,
 		pool:        pool,
 		lg:          lg,
 		dailyBudget: blitzEnvInt("PLAYOFF_DFS_DAILY_BUDGET", 200),
-		cacheDir:    playoffDFSCacheDir,
+		cacheDir:    resolvePlayoffDFSCacheDir(lg),
 		stats: map[string]map[string]map[string]float64{
 			league.PlayoffDFSSlateWC:         {},
 			league.PlayoffDFSSlateDivisional: {},
@@ -501,7 +526,7 @@ func (p *playoffDFSPoller) tickLiveOverlay(ctx context.Context, now time.Time) {
 	p.mu.Lock()
 	var targets []league.PlayoffDFSGame
 	for _, g := range p.games {
-		if g.Final || p.finalCached[g.ID] || now.Before(g.Kickoff) {
+		if g.Final || p.finalCached[g.ID] || g.Kickoff.IsZero() || now.Before(g.Kickoff) {
 			continue
 		}
 		if last := p.lastFetch[g.ID]; !last.IsZero() && now.Sub(last) < 120*time.Second {
