@@ -6687,12 +6687,11 @@ func (s *Service) featuredMatchupMap(state PersistedState, m ScoreMatchup, isVie
 	if viewedWeek < lockWeek {
 		nextWeek = lockWeek
 	}
-	hasNextWeek := state.Schedule != nil
-	if state.Schedule != nil {
-		if weeks := seasonScheduleWeeks(*state.Schedule); len(weeks) > 0 && nextWeek > weeks[len(weeks)-1] {
-			nextWeek = weeks[len(weeks)-1]
-			hasNextWeek = false
-		}
+	allWeeks := allFantasyWeeks(state)
+	hasNextWeek := len(allWeeks) > 0
+	if len(allWeeks) > 0 && nextWeek > allWeeks[len(allWeeks)-1] {
+		nextWeek = allWeeks[len(allWeeks)-1]
+		hasNextWeek = false
 	}
 	stillToPlayCount := stillToPlay(combined, status)
 	// mine_bench/theirs_bench (A4, matchup redesign 2026-09-07): the
@@ -8065,6 +8064,11 @@ func (s *Service) actionCenterDataForSnapshot(r *http.Request, state PersistedSt
 	if hasSeat && state.Playoffs != nil && effectivePlayoffStatus(*state.Playoffs) == PlayoffStatusPublished {
 		facts.PlayoffMode.HasPlayoffHub = true
 		activeWeek := currentFantasyWeek(state, now, 0)
+		if state.Phase == PhasePlayoffs {
+			advWeek, advReady, _ := s.playoffAdvanceReadiness(state, *state.Playoffs, now)
+			facts.PlayoffMode.AdvanceReady = advReady
+			facts.PlayoffMode.AdvanceWeek = advWeek
+		}
 		if active, rank, total, _, _ := teamBestOfWorstStatus(state.Playoffs, teamID, activeWeek); active {
 			bow := bestOfWorstLiveView(s, state, *state.Playoffs, now)
 			totalText := fmt.Sprintf("%.1f", total)

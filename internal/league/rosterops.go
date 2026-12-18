@@ -52,6 +52,7 @@ func (s *Service) StartRosterOps(ctx context.Context) {
 // the healed-IR lifecycle (instance B IR rule).
 func (s *Service) rosterOpsTick(now time.Time) {
 	s.evalWeekAutoClose(now)
+	s.evalPlayoffAutoAdvance(now)
 	s.evalWaiverRun(now)
 	s.evalTradeTick(now)
 	s.evalHealedIR(now)
@@ -119,6 +120,33 @@ func (s *Service) evalWeekAutoClose(now time.Time) {
 		); err != nil {
 			log.Printf("commissioner event: %s: %v", kind, err)
 		}
+	}
+}
+
+func (s *Service) evalPlayoffAutoAdvance(now time.Time) {
+	state := s.store.Snapshot()
+	if state.Phase != PhasePlayoffs || !postseasonPublished(state.Playoffs) || PlayoffsComplete(state.Playoffs) {
+		return
+	}
+	advanced, weeks, err := s.advancePlayoffsFromLedger(state, now, true)
+	if err != nil {
+		return
+	}
+	firstWeek := 0
+	if len(weeks) > 0 {
+		firstWeek = weeks[0]
+	}
+	summary := "advanced the playoff bracket automatically after final boxes and stats settled"
+	if firstWeek > 0 {
+		summary = fmt.Sprintf("advanced playoff week %d automatically after final boxes and stats settled", firstWeek)
+	}
+	log.Printf("roster ops: %s", summary)
+	s.notifyPlayoffUpdate(s.store.Snapshot(), advanced, "advanced", now)
+	if _, err := s.store.RecordCommissionerEvent(
+		autoCloseActorEmail, autoCloseActorName, "playoff.auto_advance", summary,
+		CommissionerEventRefs{Week: firstWeek}, now,
+	); err != nil {
+		log.Printf("commissioner event: playoff.auto_advance: %v", err)
 	}
 }
 

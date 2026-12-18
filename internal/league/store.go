@@ -3190,7 +3190,11 @@ func (s *Store) SetPlayoffs(state PlayoffState) error {
 		return err
 	}
 	s.state.Playoffs = clonePlayoffState(&state)
-	return s.persistLocked(colPlayoffs)
+	if err := s.persistLocked(colPlayoffs); err != nil {
+		return err
+	}
+	s.bumpScheduleGenerationLocked()
+	return nil
 }
 
 // Avatar identity transitions share one Store transaction and one authority check.

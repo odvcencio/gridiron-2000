@@ -231,14 +231,27 @@ func (s *Service) CommissionerAttentionDataReadOnly(_ *http.Request) map[string]
 			tradesInReview++
 		}
 	}
+	playoffActive := phase == PhasePlayoffs && postseasonPublished(state.Playoffs)
+	playoffWeek := 0
+	playoffProgress := ""
+	playoffAdvanceReady := false
+	if playoffActive {
+		playoffWeek = currentFantasyWeek(state, now, state.Playoffs.Config.StartWeek)
+		playoffProgress = s.playoffWeekProgressSentence(state, now)
+		_, playoffAdvanceReady, _ = s.playoffAdvanceReadiness(state, *state.Playoffs, now)
+	}
 	return map[string]any{
 		// season_state_sentence (F1, J4 console gap-audit): the console's
 		// top line used to glue "phase" and "draft.status" together into
 		// one raw string ("regular-season · COMPLETE"), read by a
 		// commissioner as "the season is over" during week 1. This states
 		// the true week progress in one plain sentence instead.
-		"season_state_sentence":  s.consoleSeasonStateSentence(state, now),
-		"open_claim_count":       openClaimCount,
+		"season_state_sentence":     s.consoleSeasonStateSentence(state, now),
+		"playoff_active":            playoffActive,
+		"playoff_week":              playoffWeek,
+		"playoff_progress_sentence": playoffProgress,
+		"playoff_advance_ready":     playoffAdvanceReady,
+		"open_claim_count":          openClaimCount,
 		"trades_in_review_count": tradesInReview,
 		"phase":                  phase, "draft": map[string]any{
 			"status": draft["status_label"], "at": draft["at"], "started": draft["started"],

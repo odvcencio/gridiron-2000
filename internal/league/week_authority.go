@@ -26,7 +26,7 @@ func playerLockedByUnfinalizedWeek(state PersistedState, games []GameInfo, nflTe
 		if normalizeNFLAbbreviation(game.Away) != team && normalizeNFLAbbreviation(game.Home) != team {
 			continue
 		}
-		if !weekIsFinalInSchedule(state.Schedule, game.Week) {
+		if !fantasyWeekIsFinal(state, game.Week) {
 			return game.Week, true
 		}
 	}
@@ -49,5 +49,5 @@ func playerLockedForRosterMutation(state PersistedState, games []GameInfo, week 
 // already holds Store.mu. Keeping this tiny guard in one place prevents a
 // direct Store caller from bypassing Service.lineupWeekForAction.
 func lineupWeekFinalLocked(state PersistedState, week int) bool {
-	return weekIsFinalInSchedule(state.Schedule, week)
+	return fantasyWeekIsFinal(state, week)
 }

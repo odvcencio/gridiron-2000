@@ -48,6 +48,12 @@ func (s *Service) playoffTruthMap(state PersistedState, now time.Time, commissio
 		"preview_id":                 "",
 		"revision":                   0,
 		"final_week":                 0,
+		"active_week":                0,
+		"active_round_label":         "",
+		"source_label":               "",
+		"seeded_through_label":       "",
+		"upcoming_rounds_note":       "",
+		"upcoming_bow_note":          "",
 		"regular_season_start_week":  0,
 		"tiebreak_order":             []string{},
 		"config":                     playoffConfigMap(PlayoffConfig{}),
@@ -160,6 +166,20 @@ func (s *Service) playoffTruthMap(state PersistedState, now time.Time, commissio
 		})
 	}
 	base["seeds"] = seeds
+	activeWeek := currentFantasyWeek(state, now, copy.Config.StartWeek)
+	roundLen := postseasonRoundLen(copy)
+	weekSnapshots := make(map[int]matchupStatsSnapshot)
+	snapshotForWeek := func(week int) matchupStatsSnapshot {
+		if snap, ok := weekSnapshots[week]; ok {
+			return snap
+		}
+		var snap matchupStatsSnapshot
+		if s != nil {
+			snap = s.matchupStatsSnapshot(week)
+		}
+		weekSnapshots[week] = snap
+		return snap
+	}
 	matchups := make([]map[string]any, 0, len(copy.Matchups))
 	currentRound := 0
 	nextCount := 0
@@ -182,6 +202,41 @@ func (s *Service) playoffTruthMap(state PersistedState, now time.Time, commissio
 				currentRound = matchup.Round
 			}
 		}
+		homeScore, awayScore := matchup.HomeScore, matchup.AwayScore
+		liveState := LiveStateLedger
+		isActiveWeek := false
+		if status == PlayoffStatusPublished && !matchup.Final && matchup.HomeTeamID != "" && matchup.AwayTeamID != "" && s != nil {
+			isActiveWeek = activeWeek >= matchup.Week && activeWeek < matchup.Week+roundLen
+			started := false
+			homeSum, awaySum := 0.0, 0.0
+			var activeSnap matchupStatsSnapshot
+			var combinedRows []StarterLedgerRow
+			for offset := 0; offset < roundLen; offset++ {
+				w := matchup.Week + offset
+				snap := snapshotForWeek(w)
+				if playoffWeekHasStarted(snap, now) {
+					started = true
+					homeLedger := s.teamWeekLedgerFromSnapshot(state, matchup.HomeTeamID, w, snap)
+					awayLedger := s.teamWeekLedgerFromSnapshot(state, matchup.AwayTeamID, w, snap)
+					homeSum = roundPoints(homeSum + homeLedger.Total)
+					awaySum = roundPoints(awaySum + awayLedger.Total)
+					if w == activeWeek || offset == 0 {
+						activeSnap = snap
+						combinedRows = append(append([]StarterLedgerRow(nil), homeLedger.Rows...), awayLedger.Rows...)
+					}
+				} else if w == activeWeek || offset == 0 && len(activeSnap.games) == 0 {
+					activeSnap = snap
+				}
+			}
+			if started {
+				homeScore = homeSum
+				awayScore = awaySum
+				liveState = matchupLiveState(false, activeSnap, now, combinedRows)
+			}
+		}
+		liveStateLabel := LiveStateLabel(liveState, matchup.Final)
+		isLive := !matchup.Final && (liveState == LiveStateLive || liveState == LiveStateUnderway || liveState == LiveStateFinal || liveState == LiveStatePaused)
+		isLiveBound := status == PlayoffStatusPublished && isActiveWeek && !matchup.Final && matchup.AwayTeamID != "" && roundLen == 1
 		mMap := map[string]any{
 			"id": matchup.ID, "bracket": matchup.Bracket, "round": matchup.Round, "round_label": roundLabel, "week": matchup.Week,
 			"matchup_href":   fmt.Sprintf("/matchups?week=%d&m=%s", matchup.Week, matchup.ID),
@@ -189,8 +244,10 @@ func (s *Service) playoffTruthMap(state PersistedState, now time.Time, commissio
 			"home_team_id": matchup.HomeTeamID, "away_team_id": matchup.AwayTeamID,
 			"home_team_name": home["name"], "away_team_name": away["name"],
 			"home": home, "away": away, "has_away": matchup.AwayTeamID != "", "bye": matchup.AwayTeamID == "",
-			"home_score": matchup.HomeScore, "away_score": matchup.AwayScore,
-			"home_score_text": fmt.Sprintf("%.1f", matchup.HomeScore), "away_score_text": fmt.Sprintf("%.1f", matchup.AwayScore),
+			"home_score": homeScore, "away_score": awayScore,
+			"home_score_text": fmt.Sprintf("%.1f", homeScore), "away_score_text": fmt.Sprintf("%.1f", awayScore),
+			"live_state": liveState, "live_state_label": liveStateLabel, "is_live": isLive,
+			"is_active_week": isActiveWeek, "is_live_bound": isLiveBound,
 			"final": matchup.Final, "winner_team_id": matchup.WinnerTeamID, "winner_name": winner["name"],
 			"winner": winner, "tie_break_explanation": matchup.TieBreakExplanation,
 			"source": resultSource, "source_state": resultState, "observed_at": resultAt, "authoritative": resultAuthoritative,
@@ -211,6 +268,14 @@ func (s *Service) playoffTruthMap(state PersistedState, now time.Time, commissio
 	base["has_matchups"] = len(matchups) > 0
 	base["current_round"] = currentRound
 	base["next_matchup_count"] = nextCount
+	base["active_week"] = activeWeek
+	base["active_round_label"] = playoffActiveRoundLabel(copy, currentRound, nextCount)
+	base["source_label"] = playoffSourceDisplayLabel(copy.Provenance.Source)
+	if copy.Provenance.FinalWeek > 0 {
+		base["seeded_through_label"] = fmt.Sprintf("Seeded through Week %d", copy.Provenance.FinalWeek)
+	}
+	base["upcoming_rounds_note"] = playoffUpcomingRoundsNote(copy, currentRound, nextCount)
+	base["upcoming_bow_note"] = playoffUpcomingBoWNote(copy)
 	base["rounds"] = groupPlayoffBracketRounds(matchups, "championship")
 
 	audit := make([]map[string]any, 0, len(copy.Audit))
@@ -420,10 +485,32 @@ func (s *Service) PlayoffsPageData(ctx context.Context, r *http.Request) map[str
 		bowWinnerCard = s.teamMap(s.teamView(state, bowWinnerID))
 	}
 
+	liveWeek := currentFantasyWeek(state, now, 0)
+	if liveWeek == 0 && state.Playoffs != nil {
+		liveWeek = state.Playoffs.Config.StartWeek
+	}
+	livePoll := false
+	if hasPublished && s.feed != nil {
+		live := s.feed.Snapshot(ctx, now)
+		if live.Week > 0 {
+			liveWeek = live.Week
+		}
+		livePoll = livePollingActive(live)
+	}
+	liveSrc := "/api/live/week"
+	if liveWeek > 0 {
+		liveSrc = fmt.Sprintf("/api/live/week?week=%d", liveWeek)
+	}
+	upcomingBowNote := fmt.Sprint(truthMap["upcoming_bow_note"])
+
 	return map[string]any{
 		"viewer":                  viewer,
 		"league":                  s.leagueMapForSnapshot(r, state),
 		"playoff_truth":           truthMap,
+		"live_src":                liveSrc,
+		"live_interval":           map[bool]string{true: "10s", false: ""}[livePoll],
+		"live_poll":               livePoll,
+		"has_upcoming_bow":        hasPublished && !hasBestOfWorst && upcomingBowNote != "",
 		"has_published_bracket":   hasPublished,
 		"is_projected":            !hasPublished,
 		"projected_picture":       projected,
@@ -573,8 +660,97 @@ func (s *Service) playoffTeamMap(state PersistedState, teamID string) map[string
 		team.Name = override
 	}
 	return map[string]any{
-		"id": teamID, "name": team.Name, "abbreviation": team.Abbreviation,
+		"id": teamID, "name": team.Name, "abbreviation": team.Abbreviation, "record": "",
 	}
+}
+
+func playoffWeekHasStarted(snap matchupStatsSnapshot, now time.Time) bool {
+	if len(snap.lines) > 0 {
+		return true
+	}
+	if snap.hasLive {
+		for _, g := range snap.live.Games {
+			if g.InProgress || g.Final || (!g.Kickoff.IsZero() && !now.Before(g.Kickoff)) {
+				return true
+			}
+		}
+	}
+	for _, g := range snap.games {
+		if g.Final || (!g.Kickoff.IsZero() && !now.Before(g.Kickoff)) {
+			return true
+		}
+	}
+	return false
+}
+
+func playoffSourceDisplayLabel(source string) string {
+	switch strings.TrimSpace(source) {
+	case "regular-season-final":
+		return "Regular season final"
+	case "":
+		return ""
+	default:
+		return source
+	}
+}
+
+func playoffChampionshipRoundName(totalRounds, round int) string {
+	if totalRounds <= 0 {
+		return fmt.Sprintf("Round %d", round)
+	}
+	switch {
+	case round >= totalRounds:
+		return "Championship"
+	case totalRounds-round == 1:
+		return "Semifinals"
+	case totalRounds-round == 2:
+		return "Quarterfinals"
+	default:
+		return fmt.Sprintf("Round %d", round)
+	}
+}
+
+func playoffActiveRoundLabel(p *PlayoffState, currentRound, nextCount int) string {
+	if p == nil || currentRound <= 0 || nextCount == 0 {
+		return ""
+	}
+	return playoffChampionshipRoundName(bracketTotalRounds(p, "championship"), currentRound)
+}
+
+func playoffUpcomingRoundsNote(p *PlayoffState, currentRound, nextCount int) string {
+	if p == nil || !postseasonPublished(p) || nextCount == 0 || p.ChampionTeamID != "" {
+		return ""
+	}
+	totalRounds := bracketTotalRounds(p, "championship")
+	if totalRounds <= currentRound || currentRound <= 0 {
+		return ""
+	}
+	parts := make([]string, 0, totalRounds-currentRound)
+	for r := currentRound + 1; r <= totalRounds; r++ {
+		name := playoffChampionshipRoundName(totalRounds, r)
+		if r == totalRounds && p.Config.ThirdPlace {
+			name = "Championship & 3rd Place"
+		}
+		parts = append(parts, fmt.Sprintf("%s (Week %d)", name, roundWeek(p.Config, r)))
+	}
+	return "Next up: " + strings.Join(parts, " · ")
+}
+
+func playoffUpcomingBoWNote(p *PlayoffState) string {
+	if p == nil || !postseasonPublished(p) || p.BestOfWorst != nil || p.Config.BestOfWorst == "" {
+		return ""
+	}
+	weeksCount := effectiveBestOfWorstWeeks(p.Config)
+	start := p.Config.StartWeek
+	if p.Config.BestOfWorst == "round1-losers" {
+		start = roundWeek(p.Config, 2)
+	}
+	end := start + weeksCount - 1
+	weeksLabel := fmt.Sprintf("Weeks %d–%d", start, end)
+	if weeksCount == 1 {
+		weeksLabel = fmt.Sprintf("Week %d", start)
+	}
+	return fmt.Sprintf("Best of the Worst starts Week %d — the Round 1 losers compete for most cumulative points over %s (not head-to-head).", start, weeksLabel)
 }
 
 func playoffDisplayTime(value time.Time) string {

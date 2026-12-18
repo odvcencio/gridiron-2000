@@ -93,6 +93,56 @@ func playoffWeeksForState(p *PlayoffState) []int {
 	return weeks
 }
 
+// playoffWeekIsFinal reports whether every published playoff obligation
+// covering week (bracket matchups and Best of the Worst contest weeks) is final.
+// Unpublished brackets or weeks outside the published bracket return false.
+func playoffWeekIsFinal(p *PlayoffState, week int) bool {
+	if !postseasonPublished(p) || week < 1 {
+		return false
+	}
+	roundLen := postseasonRoundLen(p)
+	covered := false
+	allFinal := true
+	for _, m := range p.Matchups {
+		if m.HomeTeamID == "" || m.AwayTeamID == "" {
+			continue
+		}
+		if week >= m.Week && week < m.Week+roundLen {
+			covered = true
+			if !m.Final {
+				allFinal = false
+			}
+		}
+	}
+	if p.BestOfWorst != nil && containsInt(p.BestOfWorst.Weeks, week) {
+		covered = true
+		if !p.BestOfWorst.Final && !containsInt(p.BestOfWorst.FinalWeeks, week) {
+			allFinal = false
+		}
+	}
+	return covered && allFinal
+}
+
+// fantasyWeekIsFinal reports whether week is closed either on the persisted
+// regular-season schedule or on the published playoff bracket.
+func fantasyWeekIsFinal(state PersistedState, week int) bool {
+	return weekIsFinalInSchedule(state.Schedule, week) || playoffWeekIsFinal(state.Playoffs, week)
+}
+
+// fantasyWeekExistsAndFinal reports whether week belongs to the persisted
+// regular-season schedule or published playoff bracket, and whether it is final.
+func fantasyWeekExistsAndFinal(state PersistedState, week int) (exists, final bool) {
+	if state.Schedule != nil {
+		if wk, ok := scheduleWeekByNumber(*state.Schedule, week); ok {
+			return true, scheduleWeekIsFinal(wk)
+		}
+	}
+	if postseasonPublished(state.Playoffs) && containsInt(playoffWeeksForState(state.Playoffs), week) {
+		return true, playoffWeekIsFinal(state.Playoffs, week)
+	}
+	return false, false
+}
+
 // allFantasyWeeks is the sorted union of the regular-season schedule weeks
 // and the published postseason weeks: the full span of fantasy weeks a
 // schedule page may need to render.

@@ -39,15 +39,20 @@ const weekCloseKickoffUnavailableReason = "kickoff timing unavailable"
 // WeekFingerprint changes with the active scoring week, not each live play.
 // Open pages use it to refresh their week selectors and season summaries.
 func (s *Service) WeekFingerprint() string {
+	now := s.clock()
 	s.store.mu.RLock()
 	if schedule := s.store.state.Schedule; schedule != nil {
-		week := currentScheduleWeek(*schedule)
-		fingerprint := fmt.Sprintf("%d:%d:%t:%s", schedule.Season, week, weekIsFinalInSchedule(schedule, week), s.store.state.Phase)
+		week := currentFantasyWeek(s.store.state, now, currentScheduleWeek(*schedule))
+		final := fantasyWeekIsFinal(s.store.state, week)
+		fingerprint := fmt.Sprintf("%d:%d:%t:%s", schedule.Season, week, final, s.store.state.Phase)
+		if s.store.state.Playoffs != nil {
+			fingerprint += fmt.Sprintf(":p%d", s.store.state.Playoffs.Revision)
+		}
 		s.store.mu.RUnlock()
 		return fingerprint
 	}
 	s.store.mu.RUnlock()
-	return fmt.Sprintf("calendar:%d", lineupCurrentWeekAt(s.schedule(), s.clock()))
+	return fmt.Sprintf("calendar:%d", lineupCurrentWeekAt(s.schedule(), now))
 }
 
 // MatchupsFingerprint extends WeekFingerprint with the store's in-memory
@@ -396,12 +401,49 @@ func (s *Service) consoleSeasonStateSentence(state PersistedState, now time.Time
 		}
 		return s.weekProgressSentence(week, now)
 	case PhasePlayoffs:
+		if postseasonPublished(state.Playoffs) {
+			return s.playoffWeekProgressSentence(state, now)
+		}
 		return "Playoffs."
 	case PhaseSeasonComplete:
 		return "The season is complete."
 	default:
 		return "Preseason."
 	}
+}
+
+func (s *Service) playoffWeekProgressSentence(state PersistedState, now time.Time) string {
+	if !postseasonPublished(state.Playoffs) {
+		return "Playoffs."
+	}
+	week := currentFantasyWeek(state, now, state.Playoffs.Config.StartWeek)
+	if _, ready, _ := s.playoffAdvanceReadiness(state, *state.Playoffs, now); ready {
+		return fmt.Sprintf("Playoffs · Week %d ready to advance", week)
+	}
+	games := gamesInWeek(s.schedule(), week)
+	if len(games) == 0 {
+		return fmt.Sprintf("Playoffs · Week %d.", week)
+	}
+	gamesFinal := 0
+	for _, game := range games {
+		if game.Final {
+			gamesFinal++
+			continue
+		}
+		if _, complete := weekCloseFinalBoxTime(state, game, now); complete {
+			gamesFinal++
+		}
+	}
+	if gamesFinal == 0 {
+		if first, ok := firstKickoff(games, week); ok && now.Before(first) {
+			location := s.matchupLocation()
+			return fmt.Sprintf("Playoffs · Week %d starts %s", week, first.In(location).Format("Mon Jan 2 · 3:04 PM MST"))
+		}
+	}
+	if gamesFinal < len(games) {
+		return fmt.Sprintf("Playoffs · Week %d in progress · %d of %d games final", week, gamesFinal, len(games))
+	}
+	return fmt.Sprintf("Playoffs · Week %d awaiting final stats · %d of %d final", week, gamesFinal, len(games))
 }
 
 // weekProgressSentence names week's own progress in one of three states

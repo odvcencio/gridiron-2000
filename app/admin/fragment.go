@@ -51,6 +51,10 @@ type AdminAttentionReadoutProps struct {
 	// first line never glues a close-readiness reason ("waiting for 16
 	// of 16 games to go final") onto a week that has not kicked off yet.
 	ScheduleProgressSentence string
+	PlayoffActive            bool
+	PlayoffWeek              int
+	PlayoffProgressSentence  string
+	PlayoffAdvanceReady      bool
 	SeatCount                int
 	ClaimedCount             int
 	ReadyCount               int
@@ -113,6 +117,10 @@ func EmptyAdminAttentionReadout() AdminAttentionReadoutProps {
 func AdminAttentionReadoutFromData(data map[string]any) AdminAttentionReadoutProps {
 	view := EmptyAdminAttentionReadout()
 	view.SeasonStateSentence = stringValue(data, "season_state_sentence", "")
+	view.PlayoffActive = boolValue(data, "playoff_active")
+	view.PlayoffWeek = intValue(data, "playoff_week")
+	view.PlayoffProgressSentence = stringValue(data, "playoff_progress_sentence", "")
+	view.PlayoffAdvanceReady = boolValue(data, "playoff_advance_ready")
 	view.Phase = stringValue(data, "phase", "unavailable")
 	view.SeatCount = intValue(data, "seat_count")
 	view.ClaimedCount = intValue(data, "claimed_count")

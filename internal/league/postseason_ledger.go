@@ -86,10 +86,8 @@ func (s *Service) playoffRoundResultsWithLedger(state PersistedState, truth Play
 			if len(snapshot.games) == 0 {
 				return nil, fmt.Errorf("playoff matchup %q has an unavailable NFL score source for week %d", matchup.ID, week)
 			}
-			for _, game := range snapshot.games {
-				if !game.Final || !game.ScoresPresent {
-					return nil, fmt.Errorf("playoff matchup %q is waiting for final NFL scores in week %d", matchup.ID, week)
-				}
+			if !playoffWeekGamesFinal(state, snapshot.games, at) {
+				return nil, fmt.Errorf("playoff matchup %q is waiting for final NFL scores in week %d", matchup.ID, week)
 			}
 			home := s.teamWeekLedgerFromSnapshot(state, matchup.HomeTeamID, week, snapshot)
 			away := s.teamWeekLedgerFromSnapshot(state, matchup.AwayTeamID, week, snapshot)
@@ -170,6 +168,36 @@ func stateOrUnavailable(value string) string {
 	return value
 }
 
+// playoffWeekGamesFinal reports whether every NFL game in week has either a
+// final scoreboard with scores present or an accepted complete saved final box.
+func playoffWeekGamesFinal(state PersistedState, games []GameInfo, at time.Time) bool {
+	if len(games) == 0 {
+		return false
+	}
+	for _, game := range games {
+		if game.Final && game.ScoresPresent {
+			continue
+		}
+		if _, complete := weekCloseFinalBoxTime(state, game, at); complete {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func playoffWeekAllFinalBoxes(state PersistedState, games []GameInfo, at time.Time) bool {
+	if len(games) == 0 {
+		return false
+	}
+	for _, game := range games {
+		if _, complete := weekCloseFinalBoxTime(state, game, at); !complete {
+			return false
+		}
+	}
+	return true
+}
+
 // AdminAdvancePlayoffsFromLedger is the commissioner action seam. It accepts
 // no browser-supplied scores: the canonical final starter ledger is read and
 // validated on the server, then the persisted Store boundary enforces
@@ -179,8 +207,23 @@ func (s *Service) AdminAdvancePlayoffsFromLedger(r *http.Request, at time.Time) 
 		return PlayoffState{}, err
 	}
 	state := s.store.Snapshot()
+	if at.IsZero() {
+		at = s.clock()
+	}
+	advanced, _, err := s.advancePlayoffsFromLedger(state, at, false)
+	if err != nil {
+		return PlayoffState{}, err
+	}
+	s.notifyPlayoffUpdate(s.store.Snapshot(), advanced, "advanced", at)
+	if _, err := s.RecordCommissionerEvent(r, "playoff.advance", "advanced the playoff bracket", CommissionerEventRefs{}); err != nil {
+		log.Printf("commissioner event: playoff.advance: %v", err)
+	}
+	return advanced, nil
+}
+
+func (s *Service) advancePlayoffsFromLedger(state PersistedState, at time.Time, requireAutoSafety bool) (PlayoffState, []int, error) {
 	if state.Playoffs == nil || effectivePlayoffStatus(*state.Playoffs) != PlayoffStatusPublished {
-		return PlayoffState{}, fmt.Errorf("published playoff bracket is required before advancement")
+		return PlayoffState{}, nil, fmt.Errorf("published playoff bracket is required before advancement")
 	}
 	truth := *state.Playoffs
 	if at.IsZero() {
@@ -200,7 +243,7 @@ func (s *Service) AdminAdvancePlayoffsFromLedger(r *http.Request, at time.Time) 
 			continue
 		}
 		if matchup.HomeTeamID == "" || matchup.AwayTeamID == "" {
-			return PlayoffState{}, fmt.Errorf("playoff matchup %q has no opponent to score", matchup.ID)
+			return PlayoffState{}, nil, fmt.Errorf("playoff matchup %q has no opponent to score", matchup.ID)
 		}
 		active = append(active, matchup)
 	}
@@ -221,7 +264,7 @@ func (s *Service) AdminAdvancePlayoffsFromLedger(r *http.Request, at time.Time) 
 		}
 	}
 	if len(active) == 0 && nextBowWeek == 0 {
-		return PlayoffState{}, fmt.Errorf("no unfinished playoff matchup is waiting for advancement")
+		return PlayoffState{}, nil, fmt.Errorf("no unfinished playoff matchup is waiting for advancement")
 	}
 	roundWeeks := truth.Config.RoundLengthWeeks
 	if roundWeeks < 1 {
@@ -260,7 +303,7 @@ func (s *Service) AdminAdvancePlayoffsFromLedger(r *http.Request, at time.Time) 
 		var err error
 		results, err = s.playoffRoundResultsWithLedger(state, truth, at, weekSnapshots, pins)
 		if err != nil {
-			return PlayoffState{}, err
+			return PlayoffState{}, nil, err
 		}
 	}
 	var bowScores map[int]map[string]float64
@@ -268,17 +311,15 @@ func (s *Service) AdminAdvancePlayoffsFromLedger(r *http.Request, at time.Time) 
 		const bowLabel = "best-of-the-worst"
 		if state.Schedule != nil {
 			if scheduled, ok := scheduleWeekByNumber(*state.Schedule, nextBowWeek); ok && !scheduleWeekIsFinal(scheduled) {
-				return PlayoffState{}, fmt.Errorf("best of the worst is waiting for final week %d schedule results", nextBowWeek)
+				return PlayoffState{}, nil, fmt.Errorf("best of the worst is waiting for final week %d schedule results", nextBowWeek)
 			}
 		}
 		snapshot := snapshotForWeek(nextBowWeek)
 		if len(snapshot.games) == 0 {
-			return PlayoffState{}, fmt.Errorf("best of the worst has an unavailable NFL score source for week %d", nextBowWeek)
+			return PlayoffState{}, nil, fmt.Errorf("best of the worst has an unavailable NFL score source for week %d", nextBowWeek)
 		}
-		for _, game := range snapshot.games {
-			if !game.Final || !game.ScoresPresent {
-				return PlayoffState{}, fmt.Errorf("best of the worst is waiting for final NFL scores in week %d", nextBowWeek)
-			}
+		if !playoffWeekGamesFinal(state, snapshot.games, at) {
+			return PlayoffState{}, nil, fmt.Errorf("best of the worst is waiting for final NFL scores in week %d", nextBowWeek)
 		}
 		participants := make([]string, 0, len(truth.BestOfWorst.TeamIDs))
 		seenTeams := make(map[string]bool)
@@ -295,28 +336,56 @@ func (s *Service) AdminAdvancePlayoffsFromLedger(r *http.Request, at time.Time) 
 			}
 		}
 		if len(participants) == 0 {
-			return PlayoffState{}, fmt.Errorf("best of the worst week %d has no participating teams to score", nextBowWeek)
+			return PlayoffState{}, nil, fmt.Errorf("best of the worst week %d has no participating teams to score", nextBowWeek)
 		}
 		scores := make(map[string]float64, len(participants))
 		for _, teamID := range participants {
 			ledger := s.teamWeekLedgerFromSnapshot(state, teamID, nextBowWeek, snapshot)
 			if err := validatePlayoffLedger(bowLabel, nextBowWeek, ledger); err != nil {
-				return PlayoffState{}, err
+				return PlayoffState{}, nil, err
 			}
 			scores[teamID] = bestOfWorstRound2(ledger.Total)
 			s.pinPlayoffStarters(pins, state, teamID, nextBowWeek, at)
 		}
 		bowScores = map[int]map[string]float64{nextBowWeek: scores}
 	}
+	scoredWeeksSet := make(map[int]bool)
+	for _, matchup := range active {
+		for offset := 0; offset < roundWeeks; offset++ {
+			scoredWeeksSet[matchup.Week+offset] = true
+		}
+	}
+	if includeBow {
+		scoredWeeksSet[nextBowWeek] = true
+	}
+	scoredWeeks := make([]int, 0, len(scoredWeeksSet))
+	for week := range scoredWeeksSet {
+		scoredWeeks = append(scoredWeeks, week)
+	}
+	if len(scoredWeeks) > 1 {
+		for i := 0; i < len(scoredWeeks); i++ {
+			for j := i + 1; j < len(scoredWeeks); j++ {
+				if scoredWeeks[j] < scoredWeeks[i] {
+					scoredWeeks[i], scoredWeeks[j] = scoredWeeks[j], scoredWeeks[i]
+				}
+			}
+		}
+	}
+	if requireAutoSafety {
+		statsUpdatedAt := s.statsUpdatedAt()
+		games := s.schedule()
+		for _, week := range scoredWeeks {
+			snap := snapshotForWeek(week)
+			if !playoffWeekAllFinalBoxes(state, snap.games, at) && !WeekCloseReady(games, week, statsUpdatedAt, at) {
+				return PlayoffState{}, nil, fmt.Errorf("playoff week %d is awaiting complete final boxes or settled ledger stats", week)
+			}
+		}
+	}
 	// Every scored week (H2H and/or Best of the Worst) has now been
 	// fail-closed validated and pinned above, before any Store mutation.
 	advanced, err := s.store.AdvancePublishedPlayoffWithLedger(results, bowScores, pins)
 	if err != nil {
-		return PlayoffState{}, err
+		return PlayoffState{}, nil, err
 	}
-	s.notifyPlayoffUpdate(s.store.Snapshot(), advanced, "advanced", at)
-	if _, err := s.RecordCommissionerEvent(r, "playoff.advance", "advanced the playoff bracket", CommissionerEventRefs{}); err != nil {
-		log.Printf("commissioner event: playoff.advance: %v", err)
-	}
-	return advanced, nil
+	return advanced, scoredWeeks, nil
 }

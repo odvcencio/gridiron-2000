@@ -2254,11 +2254,8 @@ func teamHasOpenFantasyWeek(state PersistedState, teamID string, week int) bool 
 		}
 		return scheduled.ByeTeamID != teamID
 	}
-	if state.Playoffs != nil {
-		roundLen := state.Playoffs.Config.RoundLengthWeeks
-		if roundLen < 1 {
-			roundLen = 1
-		}
+	if postseasonPublished(state.Playoffs) {
+		roundLen := postseasonRoundLen(state.Playoffs)
 		for _, matchup := range state.Playoffs.Matchups {
 			if matchup.Final || week < matchup.Week || week >= matchup.Week+roundLen {
 				continue
@@ -2266,6 +2263,18 @@ func teamHasOpenFantasyWeek(state PersistedState, teamID string, week int) bool 
 			if (matchup.HomeTeamID == teamID && matchup.AwayTeamID != "") ||
 				(matchup.AwayTeamID == teamID && matchup.HomeTeamID != "") {
 				return true
+			}
+		}
+		if bow := state.Playoffs.BestOfWorst; bow != nil && !bow.Final && containsInt(bow.Weeks, week) && !containsInt(bow.FinalWeeks, week) {
+			for _, id := range bow.TeamIDs {
+				if id == teamID {
+					return true
+				}
+			}
+			for _, st := range bow.Standings {
+				if st.TeamID == teamID {
+					return true
+				}
 			}
 		}
 	}

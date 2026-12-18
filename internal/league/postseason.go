@@ -527,6 +527,7 @@ func (s *Store) SetPlayoffPreview(preview PlayoffState, actor string, at time.Ti
 		}
 		return err
 	}
+	s.bumpScheduleGenerationLocked()
 	return nil
 }
 
@@ -582,6 +583,7 @@ func (s *Store) PublishPlayoffPreview(previewID, confirmation, actor string, at 
 		}
 		return PlayoffState{}, err
 	}
+	s.bumpScheduleGenerationLocked()
 	return *clonePlayoffState(candidate), nil
 }
 
@@ -631,6 +633,7 @@ func (s *Store) AdvancePublishedPlayoffRound(results []PlayoffRoundResult) (Play
 		}
 		return PlayoffState{}, err
 	}
+	s.bumpScheduleGenerationLocked()
 	return *clonePlayoffState(&next), nil
 }
 
@@ -741,6 +744,7 @@ func (s *Store) AdvancePublishedPlayoffWithLedger(results []PlayoffRoundResult, 
 		}
 		return PlayoffState{}, err
 	}
+	s.bumpScheduleGenerationLocked()
 	return *clonePlayoffState(&next), nil
 }
 
@@ -857,6 +861,7 @@ func (s *Store) CorrectPublishedPlayoff(correction PlayoffCorrection) (PlayoffSt
 		}
 		return PlayoffState{}, err
 	}
+	s.bumpScheduleGenerationLocked()
 	return *clonePlayoffState(candidate), nil
 }
 

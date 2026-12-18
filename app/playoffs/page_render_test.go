@@ -181,6 +181,8 @@ func TestPlayoffsPageRendersProjectedAndPublished(t *testing.T) {
 		`id="playoff-dfs-promo"`,
 		`class="playoff-dfs-callout"`,
 		`<a href="/dfs" data-gosx-link class="button button--compact">Open Playoff Blitz →</a>`,
+		`data-gosx-live-src={data.live_src}`,
+		`data-gosx-live-bind={"scores." + props.Matchup.home_team_id}`,
 	} {
 		if !strings.Contains(source, want) {
 			t.Fatalf("page.gsx missing %q", want)

@@ -13,6 +13,9 @@ func PlayoffMatchupCard(props PlayoffMatchupCardProps) Node {
 				<If cond={props.Matchup.final}>
 					<span>Final</span>
 				</If>
+				<If cond={props.Matchup.final == false && props.Matchup.bye == false && props.Matchup.live_state_label != ""}>
+					<span class="playoff-matchup__state" data-live={props.Matchup.is_live}>{props.Matchup.live_state_label}</span>
+				</If>
 				<If cond={props.Matchup.bye}>
 					<span>Bye</span>
 				</If>
@@ -20,12 +23,28 @@ func PlayoffMatchupCard(props PlayoffMatchupCardProps) Node {
 			<div class="playoff-matchup__team">
 				<span class="playoff-matchup__seed">{props.Matchup.home_seed}</span>
 				<strong>{props.Matchup.home.name}</strong>
-				<span class="mono">{props.Matchup.home_score_text}</span>
+				<If cond={props.Matchup.home.record != ""}>
+					<span class="playoff-matchup__record mono">{props.Matchup.home.record}</span>
+				</If>
+				<If cond={props.Matchup.is_live_bound}>
+					<span class="mono" data-gosx-live-bind={"scores." + props.Matchup.home_team_id} data-gosx-live-flash-class="score-flash">{props.Matchup.home_score_text}</span>
+				</If>
+				<If cond={props.Matchup.is_live_bound == false}>
+					<span class="mono">{props.Matchup.home_score_text}</span>
+				</If>
 			</div>
 			<div class="playoff-matchup__team">
 				<span class="playoff-matchup__seed">{props.Matchup.away_seed}</span>
 				<strong>{props.Matchup.away.name}</strong>
-				<span class="mono">{props.Matchup.away_score_text}</span>
+				<If cond={props.Matchup.away.record != ""}>
+					<span class="playoff-matchup__record mono">{props.Matchup.away.record}</span>
+				</If>
+				<If cond={props.Matchup.is_live_bound}>
+					<span class="mono" data-gosx-live-bind={"scores." + props.Matchup.away_team_id} data-gosx-live-flash-class="score-flash">{props.Matchup.away_score_text}</span>
+				</If>
+				<If cond={props.Matchup.is_live_bound == false}>
+					<span class="mono">{props.Matchup.away_score_text}</span>
+				</If>
 			</div>
 			<If cond={props.Matchup.winner_name != ""}>
 				<p class="playoff-matchup__winner">Winner: {props.Matchup.winner_name}</p>
@@ -54,7 +73,7 @@ func PlayoffRound(props PlayoffRoundProps) Node {
 }
 
 func Page() Node {
-	return <main class="page playoffs-page" id="main-content" data-gosx-revalidate-interval="4s" data-gosx-revalidate-src="/api/league/version">
+	return <main class="page playoffs-page" id="main-content" data-live-root data-gosx-live-src={data.live_src} data-gosx-live-interval={data.live_interval} data-gosx-live-on="scores:changed roster:changed" data-gosx-live-hub="scores-live" data-gosx-revalidate-interval="4s" data-gosx-revalidate-src="/api/league/version">
 		<header class="playoffs-hero blitz-masthead">
 			<div class="playoffs-hero__copy">
 				<span class="signal-label">
@@ -66,10 +85,12 @@ func Page() Node {
 				<p>{data.playoff_truth.detail}</p>
 				<div class="playoffs-hero__meta">
 					<span>{data.playoff_truth.status_label}</span>
-					<If cond={data.playoff_truth.source != ""}>
-						<span>{data.playoff_truth.source}</span>
+					<If cond={data.playoff_truth.active_round_label != ""}>
+						<span>{data.playoff_truth.active_round_label} · Week {data.playoff_truth.active_week}</span>
 					</If>
-					<span>Final week {data.playoff_truth.final_week}</span>
+					<If cond={data.playoff_truth.seeded_through_label != ""}>
+						<span>{data.playoff_truth.seeded_through_label}</span>
+					</If>
 				</div>
 			</div>
 			<div class="playoffs-podium">
@@ -150,6 +171,9 @@ func Page() Node {
 				<span class="section-index">Championship bracket</span>
 				<h2>Championship Bracket</h2>
 				<p>{data.playoff_truth.status_label}</p>
+				<If cond={data.playoff_truth.upcoming_rounds_note != ""}>
+					<p class="playoff-upcoming-note">{data.playoff_truth.upcoming_rounds_note}</p>
+				</If>
 				<div class="playoff-bracket-grid">
 					<Each of={data.championship_rounds} as="round">
 						<PlayoffRound Round={round} />
@@ -221,6 +245,14 @@ func Page() Node {
 				</section>
 			</If>
 
+			<If cond={data.has_upcoming_bow}>
+				<section class="playoff-bow playoff-bow--upcoming" id="best-of-worst-upcoming">
+					<span class="section-index">Best of the Worst</span>
+					<h2>Best of the Worst</h2>
+					<p>{data.playoff_truth.upcoming_bow_note}</p>
+				</section>
+			</If>
+
 			<If cond={data.has_consolation}>
 				<section class="playoff-bracket playoff-consolation" id="consolation-bracket">
 					<span class="section-index">Consolation bracket</span>
@@ -252,9 +284,6 @@ func Page() Node {
 			<p>{"Every signed-in league member gets seats through Wild Card, Divisional, Conference & Super Bowl"}</p>
 			<If cond={data.playoff_dfs_callout.slate_label != ""}>
 				<p>{data.playoff_dfs_callout.slate_label}</p>
-			</If>
-			<If cond={data.playoff_dfs_callout.active_slate != ""}>
-				<p class="mono">{data.playoff_dfs_callout.active_slate}</p>
 			</If>
 			<If cond={data.playoff_dfs_callout.status_reason != ""}>
 				<p>{data.playoff_dfs_callout.status_reason}</p>

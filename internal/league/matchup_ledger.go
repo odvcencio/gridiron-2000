@@ -47,8 +47,8 @@ func (s *Service) matchupStatsSnapshot(week int) matchupStatsSnapshot {
 // resolves players from the whole pool so a later drop or trade cannot change
 // a posted week's explanation.
 func (s *Service) matchupLineup(state PersistedState, teamID string, week int) (EffectiveLineup, bool) {
-	if weekIsFinalInSchedule(state.Schedule, week) {
-		pinned := state.Lineups[teamID][week]
+	pinned := state.Lineups[teamID][week]
+	if weekIsFinalInSchedule(state.Schedule, week) || (playoffWeekIsFinal(state.Playoffs, week) && len(pinned) > 0) {
 		pool := s.pool()
 		slots := lineupSlots(CurrentRoster())
 		resolved := EffectiveLineup{Week: week, Slots: make([]SlotAssignment, 0, len(slots))}
@@ -848,7 +848,12 @@ func (s *Service) teamCurrentMatchupCard(state PersistedState, teamID string, we
 		"opponent":            map[string]any{},
 		"proj_mine":           "",
 		"proj_theirs":         "",
+		"has_score":           false,
+		"score_mine":          "",
+		"score_theirs":        "",
+		"score_label":         "",
 		"win_prob":            "",
+		"win_prob_note":       "",
 		"has_kickoff":         false,
 		"kickoff_exact":       "",
 		"kickoff_relative":    "",
@@ -921,6 +926,47 @@ func (s *Service) teamCurrentMatchupCard(state PersistedState, teamID string, we
 		winProbText := winProbabilityText(mineProjected, theirsProjected, mineHasProjection, theirsHasProjection)
 		out["win_prob"] = winProbText
 		out["has_win_prob"] = winProbText != winProbabilityDashText
+		if out["has_win_prob"] == true {
+			out["win_prob_note"] = winProbText + " to win"
+		}
+		weeklyStats := s.matchupStatsSnapshot(week)
+		now := s.clock()
+		if m.Final || playoffWeekHasStarted(weeklyStats, now) {
+			mineTeam := s.teamView(state, teamID)
+			mineLedger := s.teamWeekLedgerFromSnapshot(state, teamID, week, weeklyStats)
+			theirsLedger := s.teamWeekLedgerFromSnapshot(state, opponentID, week, weeklyStats)
+			mineScore, theirsScore := mineLedger.Total, theirsLedger.Total
+			if m.Final {
+				if m.HomeTeamID == teamID {
+					mineScore, theirsScore = m.HomeScore, m.AwayScore
+				} else {
+					mineScore, theirsScore = m.AwayScore, m.HomeScore
+				}
+			}
+			combinedRows := append(append([]StarterLedgerRow(nil), mineLedger.Rows...), theirsLedger.Rows...)
+			liveState := matchupLiveState(m.Final, weeklyStats, now, combinedRows)
+			out["has_score"] = true
+			out["score_mine"] = fmt.Sprintf("%.1f", mineScore)
+			out["score_theirs"] = fmt.Sprintf("%.1f", theirsScore)
+			out["score_label"] = LiveStateLabel(liveState, m.Final)
+			mineST := scoreTeamFromLedger(mineTeam, mineLedger)
+			theirsST := scoreTeamFromLedger(opponent, theirsLedger)
+			matchupState := MatchupStateInProgress
+			if m.Final {
+				matchupState = MatchupStateFinal
+				mineST.applyPostedFinalScore(mineScore)
+				theirsST.applyPostedFinalScore(theirsScore)
+			}
+			if liveWin := matchupWinEstimate(mineST, theirsST, matchupState, projectionByID, weeklyStats.live, weeklyStats.hasLive, state.Scoring); liveWin != "" {
+				out["win_prob"] = liveWin
+				out["has_win_prob"] = true
+				if strings.HasSuffix(liveWin, "%") {
+					out["win_prob_note"] = liveWin + " to win"
+				} else {
+					out["win_prob_note"] = liveWin
+				}
+			}
+		}
 		if deadline.HasDeadline {
 			out["has_kickoff"] = true
 			out["kickoff_exact"] = deadline.Exact

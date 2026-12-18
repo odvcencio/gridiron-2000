@@ -266,8 +266,11 @@ func AdminAttentionReadout(props AdminAttentionReadoutProps) Node {
 					    fallback names the schedule's first week again —
 					    ScheduleFinal says so plainly instead of this row
 					    reading as "Week 1 is ready to close" a second time. */}
-					<If cond={props.ScheduleFinal}>
+					<If cond={props.ScheduleFinal && props.PlayoffActive == false}>
 						<li><a href="#admin-week-close" data-gosx-link>Every week is closed →</a></li>
+					</If>
+					<If cond={props.ScheduleFinal && props.PlayoffActive}>
+						<li><a href="#admin-playoffs" data-gosx-link>{props.PlayoffProgressSentence} →</a></li>
 					</If>
 					{/* Coordinator addendum: this row used to read "Week N is
 					    ready to close" / a close-readiness reason ("waiting
@@ -286,7 +289,13 @@ func AdminAttentionReadout(props AdminAttentionReadoutProps) Node {
 				<p class="admin-this-week__today">
 					<strong>Needs you today:</strong>
 					<If cond={props.ScheduleFinal == false && props.ScheduleReady == false}> {props.ScheduleReason}</If>
-					<If cond={props.ScheduleFinal || props.ScheduleReady}>
+					<If cond={props.ScheduleFinal && props.PlayoffActive && props.PlayoffAdvanceReady}> Playoff round is ready to advance — <a href="#admin-playoffs" data-gosx-link>open playoffs</a>.</If>
+					<If cond={props.ScheduleFinal && props.PlayoffActive && props.PlayoffAdvanceReady == false}>
+						<If cond={props.OpenClaimCount > 0}> {props.OpenClaimCount} open waiver claim<If cond={props.OpenClaimCount != 1}>s</If> — <a href="#admin-week-close" data-gosx-link>run waivers</a>.</If>
+						<If cond={props.OpenClaimCount == 0 && props.TradesInReviewCount > 0}> {props.TradesInReviewCount} trade<If cond={props.TradesInReviewCount != 1}>s</If> waiting on review — <a href="/trades">open trades</a>.</If>
+						<If cond={props.OpenClaimCount == 0 && props.TradesInReviewCount == 0}> Nothing needs you right now.</If>
+					</If>
+					<If cond={(props.ScheduleFinal && props.PlayoffActive == false) || (props.ScheduleFinal == false && props.ScheduleReady)}>
 						<If cond={props.OpenClaimCount > 0}> {props.OpenClaimCount} open waiver claim<If cond={props.OpenClaimCount != 1}>s</If> — <a href="#admin-week-close" data-gosx-link>run waivers</a>.</If>
 						<If cond={props.OpenClaimCount == 0 && props.TradesInReviewCount > 0}> {props.TradesInReviewCount} trade<If cond={props.TradesInReviewCount != 1}>s</If> waiting on review — <a href="/trades">open trades</a>.</If>
 						<If cond={props.OpenClaimCount == 0 && props.TradesInReviewCount == 0}> Nothing needs you right now.</If>
@@ -441,9 +450,23 @@ func Page() Node {
 					    own documented behavior, season.go) — this said so
 					    plainly instead of relabeling the same closed week as
 					    the current one a second time. */}
-					<If cond={data.schedule.close.final}>
+					<If cond={data.schedule.close.final && (data.playoff_truth.is_published == false || data.playoff_truth.season_phase != "playoffs")}>
 						<strong class="mono">Every week is closed</strong>
 						<div class="draft-clock-meta admin-masthead-week-meta">
+							<span class="mono">
+								{data.member_count}
+								/
+								{data.seat_count}
+								SEATS
+							</span>
+						</div>
+					</If>
+					<If cond={data.schedule.close.final && data.playoff_truth.is_published && data.playoff_truth.season_phase == "playoffs"}>
+						<strong class="mono">Playoffs · Week {data.playoff_truth.active_week}</strong>
+						<div class="draft-clock-meta admin-masthead-week-meta">
+							<If cond={data.playoff_truth.active_round_label != ""}>
+								<span class="mono">{data.playoff_truth.active_round_label}</span>
+							</If>
 							<span class="mono">
 								{data.member_count}
 								/

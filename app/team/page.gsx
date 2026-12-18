@@ -901,9 +901,15 @@ func TeamLineupRegion() Node {
 						</div>
 					</div>
 					<div class="current-matchup-card__stats">
-						<b class="mono">{"PROJ " + data.current_matchup.proj_mine + " – " + data.current_matchup.proj_theirs}</b>
+						<If cond={data.current_matchup.has_score}>
+							<b class="mono">{data.current_matchup.score_label + " " + data.current_matchup.score_mine + " – " + data.current_matchup.score_theirs}</b>
+							<small class="mono">{"PROJ " + data.current_matchup.proj_mine + " – " + data.current_matchup.proj_theirs}</small>
+						</If>
+						<If cond={data.current_matchup.has_score == false}>
+							<b class="mono">{"PROJ " + data.current_matchup.proj_mine + " – " + data.current_matchup.proj_theirs}</b>
+						</If>
 						<If cond={data.current_matchup.has_win_prob}>
-							<small class="mono">{data.current_matchup.win_prob + " to win"}</small>
+							<small class="mono">{data.current_matchup.win_prob_note}</small>
 						</If>
 					</div>
 					<div class="current-matchup-card__kickoff">

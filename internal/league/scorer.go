@@ -449,10 +449,13 @@ func (s *Service) lineupStarters(state PersistedState, teamID string, week int) 
 // happen — the pool only grows) is skipped, scoring zero for that slot,
 // the same fail-quiet posture as a plain join miss.
 func (s *Service) pinnedStarters(state PersistedState, teamID string, week int) ([]Player, bool) {
-	if !weekIsFinalInSchedule(state.Schedule, week) {
-		return nil, false
-	}
+	regFinal := weekIsFinalInSchedule(state.Schedule, week)
 	slots := state.Lineups[teamID][week]
+	if !regFinal {
+		if !playoffWeekIsFinal(state.Playoffs, week) || len(slots) == 0 {
+			return nil, false
+		}
+	}
 	if len(slots) == 0 {
 		return []Player{}, true // week is closed; this team pinned no starters.
 	}

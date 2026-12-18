@@ -23510,6 +23510,35 @@ body.is-on-clock .draft-command__pill-sentence {
   color: var(--color-text-muted);
 }
 
+.playoff-matchup__state {
+  font-family: var(--font-mono);
+  font-size: var(--type-xs);
+  letter-spacing: 0.04em;
+  color: var(--color-text-muted);
+}
+
+.playoff-matchup__state[data-live="true"] {
+  color: var(--color-accent-cyan);
+  font-weight: 700;
+}
+
+.playoff-matchup__record {
+  color: var(--color-text-muted);
+  font-size: var(--type-xs);
+  margin-left: auto;
+}
+
+.playoff-upcoming-note {
+  margin: 0;
+  font-size: var(--type-sm);
+  color: var(--color-text-muted);
+}
+
+.playoff-bow--upcoming p {
+  margin: 0;
+  color: var(--color-text-muted);
+}
+
 .playoff-bow-table-wrap {
   width: 100%;
   max-width: 100%;

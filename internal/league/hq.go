@@ -146,6 +146,8 @@ type ActionCenterPlayoffFacts struct {
 	BestOfWorstTotal string
 	BestOfWorstWeeks string
 	HasPlayoffHub    bool
+	AdvanceReady     bool
+	AdvanceWeek      int
 }
 
 // ActionCenterFacts is the service-to-pure-model boundary. BuildActionCenter
@@ -618,6 +620,18 @@ func informationalAction(f ActionCenterFacts) ActionCenterAction {
 	}
 }
 
+func playoffAdvanceAction(f ActionCenterFacts) *ActionCenterAction {
+	if !f.PlayoffMode.AdvanceReady || f.PlayoffMode.AdvanceWeek <= 0 {
+		return nil
+	}
+	detail := fmt.Sprintf("Playoff Week %d final NFL scores and starter ledgers are settled. Advance the published bracket to score and seed the next round.", f.PlayoffMode.AdvanceWeek)
+	return &ActionCenterAction{
+		ID: "commissioner-playoff-advance", Priority: ActionCenterPriorityDeadline, PriorityLabel: "READY TO ADVANCE",
+		Label: "Advance playoff bracket", Detail: detail, Href: "/admin?section=playoffs#admin-playoffs",
+		Urgent: true, Primary: true,
+	}
+}
+
 // commissionerPreDraftAction (F11, gap-audit J2) is the commissioner's own
 // pre-draft task, promoted into BuildActionCenter's main sorted list (see
 // that function's own doc comment). Label names the draft's own weekday
@@ -650,6 +664,9 @@ func commissionerPreDraftAction(f ActionCenterFacts) ActionCenterAction {
 func commissionerActions(f ActionCenterFacts) []ActionCenterAction {
 	if f.DraftComplete {
 		if action := weekCloseAction(f); action != nil {
+			return []ActionCenterAction{*action}
+		}
+		if action := playoffAdvanceAction(f); action != nil {
 			return []ActionCenterAction{*action}
 		}
 		return nil

@@ -58,17 +58,8 @@ func (s *Store) RecordFinalGameStats(record FinalGameStats) error {
 	if _, exists := s.state.FinalGameStats[key]; exists {
 		return nil
 	}
-	weekExists := false
-	for _, week := range s.state.Schedule.Weeks {
-		if week.Week != record.Week {
-			continue
-		}
-		weekExists = true
-		if scheduleWeekIsFinal(week) {
-			return nil
-		}
-	}
-	if !weekExists {
+	weekExists, weekFinal := fantasyWeekExistsAndFinal(s.state, record.Week)
+	if !weekExists || weekFinal {
 		return nil
 	}
 	previous := s.state.FinalGameStats
@@ -123,10 +114,8 @@ func (s *Store) ReopenFinalGameStats(week int, gameID string) error {
 	// a game in that state would clear its box with no way for any later
 	// write to ever refill it, a one-way data loss instead of the
 	// targeted correction this action exists for.
-	for _, wk := range s.state.Schedule.Weeks {
-		if wk.Week == week && scheduleWeekIsFinal(wk) {
-			return fmt.Errorf("week %d is already closed and posted; its final boxes cannot be reopened", week)
-		}
+	if fantasyWeekIsFinal(s.state, week) {
+		return fmt.Errorf("week %d is already closed and posted; its final boxes cannot be reopened", week)
 	}
 	season := s.state.Schedule.Season
 	key := finalGameStatsKey(season, week, gameID)
